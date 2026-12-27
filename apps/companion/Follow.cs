@@ -77,7 +77,7 @@ sealed class Follow
         for (FileSystemInfo? f = file; f != null; f = f is FileInfo fi ? fi.Directory : ((DirectoryInfo)f).Parent)
         {
             if (f.Attributes.HasFlag(FileAttributes.ReparsePoint)) return false;
-            if (f.FullName == root) return true;
+            if (string.Equals(f.FullName, root, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return true;
         }
         return false;
     }

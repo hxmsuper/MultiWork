@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using System.Runtime.InteropServices;
 
 // A secondary app-server can use the persisted submission queue. It never
 // resumes a thread, starts a turn, or receives the original client's approvals.
@@ -9,14 +10,26 @@ sealed class CodexQueue(string home, string executable)
     readonly Dictionary<string, FileInfo> grants = new();
     public string[] Ids => grants.Keys.ToArray();
 
-    // Codex may return an extended Windows drive path for the same rollout.
-    static bool SameRecord(string path, string file)
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern uint GetLongPathNameW(string shortPath, StringBuilder longPath, uint size);
+
+    // A Windows temp/profile directory can have both an 8.3 alias and a
+    // long name. Compare the full canonical paths, never just the filename.
+    static string Canonical(string path)
     {
-        if (OperatingSystem.IsWindows() && path.StartsWith(@"\\?\", StringComparison.Ordinal) &&
+        if (!OperatingSystem.IsWindows()) return Path.GetFullPath(path);
+        if (path.StartsWith(@"\\?\", StringComparison.Ordinal) &&
             path.Length > 6 && char.IsAsciiLetter(path[4]) && path[5] == ':') path = path[4..];
-        return Path.IsPathFullyQualified(path) && Path.GetFullPath(path).Equals(file,
-            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+        path = Path.GetFullPath(path);
+        if (!path.Contains('~')) return path;
+        var buffer = new StringBuilder(32768);
+        uint n = GetLongPathNameW(path, buffer, (uint)buffer.Capacity);
+        return n > 0 && n < buffer.Capacity ? buffer.ToString() : path;
     }
+
+    static bool SameRecord(string path, string file) =>
+        Path.IsPathFullyQualified(path) && Canonical(path).Equals(Canonical(file),
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     public static string? Find()
     {
@@ -72,10 +85,17 @@ sealed class CodexQueue(string home, string executable)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         var ct = timeout.Token;
+        string stage = "record";
+        bool Reject(string reason)
+        {
+            Console.WriteLine($"Codex 队列不可用 [{stage} · {reason}]");
+            return false;
+        }
         try
         {
             file.Refresh();
-            if (!Follow.Valid(file, Path.Combine(home, "sessions"))) return false;
+            if (!Follow.Valid(file, Path.Combine(home, "sessions"))) return Reject("invalid record");
+            stage = "launch";
             var start = new ProcessStartInfo(executable, "app-server --stdio")
             {
                 UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = home,
@@ -87,10 +107,12 @@ sealed class CodexQueue(string home, string executable)
             try
             {
                 child.BeginErrorReadLine();
+                child.StandardInput.NewLine = "\n";
                 int seq = 0;
                 async Task Send(object data) => await child.StandardInput.WriteLineAsync(JsonSerializer.Serialize(data).AsMemory(), ct);
                 async Task<JsonElement> Call(string method, object args)
                 {
+                    stage = method;
                     int id = ++seq;
                     await Send(new { id, method, @params = args });
                     while (await child.StandardOutput.ReadLineAsync(ct) is string line)
@@ -106,12 +128,14 @@ sealed class CodexQueue(string home, string executable)
                 await Call("initialize", new { clientInfo = new { name = "multiwork_queue", version = "1" }, capabilities = new { experimentalApi = true } });
                 await Send(new { method = "initialized" });
                 var row = (await Call("thread/read", new { threadId, includeTurns = false })).GetProperty("thread");
+                stage = "identity";
                 if (row.GetProperty("id").GetString() != threadId || row.GetProperty("ephemeral").GetBoolean() ||
                     row.GetProperty("source").GetString() is not ("appServer" or "vscode" or "cli") ||
                     row.GetProperty("parentThreadId").ValueKind != JsonValueKind.Null ||
                     row.TryGetProperty("attachedToThreadId", out var parent) && parent.ValueKind != JsonValueKind.Null ||
-                    row.GetProperty("path").GetString() is not string path ||
-                    !SameRecord(path, file.FullName)) return false;
+                    row.GetProperty("path").GetString() is not string path) return Reject("not a persistent root");
+                stage = "path";
+                if (!SameRecord(path, file.FullName)) return Reject("record mismatch");
                 if (text == null)
                     return (await Call("thread/queue/list", new { threadId, limit = 1 })).GetProperty("data").ValueKind == JsonValueKind.Array;
                 var result = await Call("thread/queue/add", new { threadId, clientUserMessageId = requestId, input = new[] { new { type = "text", text } } });
@@ -125,6 +149,6 @@ sealed class CodexQueue(string home, string executable)
                 if (!child.WaitForExit(750)) child.Kill();
             }
         }
-        catch (Exception e) when (e is not OutOfMemoryException) { return false; }
+        catch (Exception e) when (e is not OutOfMemoryException) { return Reject(e.GetType().Name); }
     }
 }

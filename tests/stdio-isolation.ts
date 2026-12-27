@@ -192,6 +192,22 @@ try {
   const peer = await snapshot();
   assert.equal(peer.capabilities.codex, "noEndpoint");
   assert.deepEqual(peer.capabilities.attached, []);
+  if (!peer.capabilities.queued?.includes(threadId)) {
+    const metadata = (
+      await second.rpc("thread/read", { threadId, includeTurns: false })
+    ).thread;
+    console.error(
+      "Queue eligibility",
+      events.match(/Codex 队列不可用 \[.*?\]/g),
+      {
+        root: metadata.parentThreadId === null,
+        source: metadata.source,
+        ephemeral: metadata.ephemeral,
+        fixture: home,
+        record: metadata.path,
+      },
+    );
+  }
   assert.deepEqual(peer.capabilities.queued, [threadId]);
   const base = "/api/v1/peers/" + peer.id;
   const read = async () =>
