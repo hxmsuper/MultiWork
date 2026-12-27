@@ -8,6 +8,28 @@ export const reports = z.object({
       z.object({
         id: z.string().uuid(),
         reply: z.string().max(2001).nullable(),
+        history: z
+          .array(
+            z.object({
+              role: z.enum(["user", "assistant"]),
+              text: z.string().max(2000),
+            }),
+          )
+          .max(16)
+          .optional(),
+        activity: z.string().max(64).nullish(),
+        pending: z
+          .array(
+            z.object({
+              ticket: z.string().uuid(),
+              decline: z.boolean(),
+              command: z.string().min(1).max(3000),
+              cwd: z.string().min(1).max(512),
+              reason: z.string().max(500),
+            }),
+          )
+          .max(3)
+          .optional(),
       }),
     )
     .max(8)
@@ -17,7 +39,9 @@ export const reports = z.object({
 type Pending = {
   id: string;
   session: string;
-  text: string;
+  text?: string;
+  ticket?: string;
+  decision?: "accept" | "decline";
   taken: boolean;
   finish: (code: number) => void;
 };
@@ -55,15 +79,40 @@ export function threads(
     "/api/v1/peers/:peer/message",
     async (req, res) => {
       const peer = req.params.peer;
+      const session = z.string().uuid();
       const body = z
-        .object({
-          session: z.string().uuid(),
-          text: z.string().trim().min(1).max(4000),
-        })
-        .strict()
+        .union([
+          z
+            .object({ session, text: z.string().trim().min(1).max(4000) })
+            .strict(),
+          z
+            .object({
+              session,
+              ticket: z.string().uuid(),
+              decision: z.enum(["accept", "decline"]),
+            })
+            .strict(),
+        ])
         .safeParse(req.body);
       if (!body.success) return res.code(400).send();
       if (!canSend(peer, body.data.session)) return res.code(403).send();
+      if ("ticket" in body.data) {
+        const { session, ticket, decision } = body.data;
+        const item = latest.get(peer);
+        if (
+          !item ||
+          Date.now() - item.at > 10000 ||
+          !item.rows?.some(
+            (r) =>
+              r.id === session &&
+              r.pending?.some(
+                (p) =>
+                  p.ticket === ticket && (decision === "accept" || p.decline),
+              ),
+          )
+        )
+          return res.code(410).send();
+      }
       if (pending.has(peer)) return res.code(409).send();
       const code = await new Promise<number>((resolve) => {
         const timeout = setTimeout(() => finish(504), 18000);
@@ -101,8 +150,25 @@ export function threads(
         if (data.ack?.id === p.id) p.finish(data.ack.accepted ? 204 : 502);
         return;
       }
+      if (
+        p.ticket &&
+        !data.replies?.some(
+          (row) =>
+            row.id === p.session &&
+            row.pending?.some((q) => q.ticket === p.ticket),
+        )
+      ) {
+        p.finish(410);
+        return;
+      }
       p.taken = true;
-      return { id: p.id, session: p.session, text: p.text };
+      return {
+        id: p.id,
+        session: p.session,
+        text: p.text,
+        ticket: p.ticket,
+        decision: p.decision,
+      };
     },
   };
 }

@@ -328,3 +328,70 @@ test("多屏切换清除旧输入，限制快捷键和 Windows 原会话定位",
     await app.close();
   }
 });
+test("审批限当前设备和已授权线程，动作受原请求约束，作废后不能重放", async () => {
+  const { app, admin, create, source, cookie } = await fixture();
+  try {
+    const a = await create(),
+      session = randomUUID(),
+      ticket = randomUUID();
+    const path = "peers/" + a.id + "/message";
+    const beat = (pending: boolean, ack?: object) =>
+      source(
+        a.token,
+        {
+          recent: null,
+          capabilities: {
+            direct: true,
+            embedded: true,
+            attached: [session],
+            following: [session],
+          },
+          replies: [
+            {
+              id: session,
+              reply: null,
+              history: [{ role: "user", text: "sensitive text" }],
+              pending: pending
+                ? [
+                    {
+                      ticket,
+                      command: "echo test",
+                      cwd: "/test",
+                      reason: "test",
+                      decline: false,
+                    },
+                  ]
+                : [],
+            },
+          ],
+          ack,
+        },
+        "heartbeat",
+      );
+    await beat(true);
+    const decide = (decision: string) =>
+      admin(path, { session, ticket, decision });
+    assert.equal((await decide("decline")).statusCode, 410);
+    assert.equal((await decide("acceptForSession")).statusCode, 400);
+    assert.equal(
+      (await admin(path, { session: randomUUID(), ticket, decision: "accept" }))
+        .statusCode,
+      403,
+    );
+    const snap = await app.inject({
+      url: "/api/v1/snapshot",
+      headers: { cookie },
+    });
+    assert.doesNotMatch(snap.body, /sensitive text|echo test/);
+    const pending = Promise.resolve(decide("accept"));
+    await new Promise((r) => setImmediate(r));
+    const task = (await beat(true)).json();
+    assert.equal(task.ticket, ticket);
+    assert.equal(task.decision, "accept");
+    await beat(false, { id: task.id, accepted: true });
+    assert.equal((await pending).statusCode, 204);
+    assert.equal((await decide("accept")).statusCode, 410);
+  } finally {
+    await app.close();
+  }
+});

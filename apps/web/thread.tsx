@@ -1,4 +1,17 @@
 import { useState, useEffect } from "react";
+type Approval = {
+  decline: boolean;
+  ticket: string;
+  command: string;
+  cwd: string;
+  reason: string;
+};
+type Detail = {
+  reply?: string;
+  history?: { role: "assistant" | "user"; text: string }[];
+  pending?: Approval[];
+  activity?: string;
+};
 export function Thread({
   peer,
   id,
@@ -10,7 +23,7 @@ export function Thread({
   direct?: boolean;
   write: boolean;
 }) {
-  const [latest, set] = useState<string>();
+  const [detail, set] = useState<Detail>();
   const [text, change] = useState("");
   const [busy, wait] = useState(false);
   const [status, show] = useState("");
@@ -25,7 +38,7 @@ export function Thread({
         const data = r.ok
           ? (await r.json()).replies.find(
               (row: { id: string }) => row.id === id,
-            )?.reply
+            )
           : null;
         if (!done) set(data || undefined);
       } catch {
@@ -39,6 +52,34 @@ export function Thread({
       clearInterval(timer);
     };
   }, [peer, id]);
+  async function decide(item: Approval, decision: "accept" | "decline") {
+    if (
+      busy ||
+      !confirm(
+        (decision === "accept" ? "仅允许执行这一次？" : "拒绝执行这条命令？") +
+          "\n" +
+          item.cwd +
+          "\n" +
+          item.command,
+      )
+    )
+      return;
+    wait(true);
+    try {
+      const r = await fetch(path + "/message", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ session: id, ticket: item.ticket, decision }),
+        signal: AbortSignal.timeout(21000),
+      });
+      if (!r.ok) throw Error();
+      show("已向原进程发送决定，请核对任务状态。");
+    } catch {
+      show("请求已失效或未能确认，请核对原会话。");
+    } finally {
+      wait(false);
+    }
+  }
   return (
     <details className="thread">
       <summary>
@@ -49,9 +90,49 @@ export function Thread({
           : "只读跟踪 · 最近记录"}{" "}
         · {id.slice(-8)}
       </summary>
-      <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-        {latest || "等待可用的助手回复，记录时间不代表运行状态。"}
-      </p>
+      {detail?.history?.length ? (
+        <div
+          style={{
+            maxHeight: "45vh",
+            overflow: "auto",
+            overflowWrap: "anywhere",
+          }}
+        >
+          {detail.history.map((m, i) => (
+            <p key={i} style={{ whiteSpace: "pre-wrap" }}>
+              <b>{m.role === "user" ? "你" : "Codex"}</b>
+              <br />
+              {m.text}
+            </p>
+          ))}
+        </div>
+      ) : (
+        <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+          {detail?.reply || "等待可用的助手回复，记录时间不代表运行状态。"}
+        </p>
+      )}
+      {write &&
+        direct &&
+        detail?.pending?.map((a) => (
+          <fieldset key={a.ticket}>
+            <legend>命令审批 · 仅本次</legend>
+            <p>{a.reason}</p>
+            <p>工作目录 {a.cwd}</p>
+            <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+              {a.command}
+            </pre>
+            {a.decline ? (
+              <button disabled={busy} onClick={() => void decide(a, "decline")}>
+                拒绝执行
+              </button>
+            ) : (
+              <p>原进程未提供单独拒绝。可保留待处理。</p>
+            )}
+            <button disabled={busy} onClick={() => void decide(a, "accept")}>
+              仅允许一次
+            </button>
+          </fieldset>
+        ))}
       {write && (
         <form
           onSubmit={async (e) => {
@@ -75,7 +156,7 @@ export function Thread({
               change("");
               show(
                 direct
-                  ? "Codex 已接收，请在原窗口处理审批。"
+                  ? "Codex 已接收。未同步的审批仍需在原窗口处理。"
                   : "HAPI 已接收，请在原窗口处理审批。",
               );
             } catch {
@@ -93,7 +174,15 @@ export function Thread({
             aria-label="后续任务"
             placeholder="向原线程发送后续任务"
           />
-          <button disabled={busy || !text.trim()}>发送至原线程</button>
+          <button
+            disabled={
+              busy ||
+              !text.trim() ||
+              (!!detail?.activity && detail.activity !== "idle")
+            }
+          >
+            发送至原线程
+          </button>
           <p role="status">{status}</p>
         </form>
       )}

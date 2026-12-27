@@ -99,8 +99,9 @@ try
     async Task<bool> Beat()
     {
         var recent = config.Share ? Recent(config.Token) : null;
+        var replies = await bridge.Replies();
         var capabilities = bridge.State(anydesk, mesh, rustdesk);
-        using var result = await client.PostAsJsonAsync(config.Origin + "/agent/heartbeat", new { recent, capabilities, replies = bridge.Replies(), ack }, exit.Token);
+        using var result = await client.PostAsJsonAsync(config.Origin + "/agent/heartbeat", new { recent, capabilities, replies, ack }, exit.Token);
         if (result.StatusCode == HttpStatusCode.Unauthorized)
         {
             File.Delete(file);
@@ -113,7 +114,7 @@ try
         {
             var msg = await result.Content.ReadFromJsonAsync<JsonElement>();
             string id = msg.GetProperty("id").GetString()!;
-            bool accepted = await bridge.Send(msg.GetProperty("session").GetString()!, msg.GetProperty("text").GetString()!, id);
+            bool accepted = msg.TryGetProperty("ticket", out var ticket) ? await bridge.Decide(msg.GetProperty("session").GetString()!, ticket.GetString()!, msg.GetProperty("decision").GetString()!) : await bridge.Send(msg.GetProperty("session").GetString()!, msg.GetProperty("text").GetString()!, id);
             ack = new { id, accepted };
         }
         return true;
@@ -132,7 +133,7 @@ try
     {
         if (OperatingSystem.IsWindows())
         {
-            Console.Write("① 接入 Codex：y 选择已有记录并通过授权桌面定位，p 使用已开放的本机 WebSocket，回车跳过：");
+            Console.Write("① 接入 Codex：y 检测本机控制接口或选择已有记录，p 使用已开放的本机 WebSocket，回车跳过：");
             var choice = Console.ReadLine()?.Trim().ToLowerInvariant();
             if (choice is "y" or "p") await bridge.Connect(choice == "p");
         }

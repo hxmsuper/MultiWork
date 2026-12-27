@@ -13,3 +13,6 @@ apps/companion/obj/
 artifacts/
 
 *.local.json.tls/
+
+tests/socket-owner/bin/
+tests/socket-owner/obj/

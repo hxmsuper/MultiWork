@@ -12,7 +12,8 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
-import { once } from "node:events";
+import { once, EventEmitter } from "node:events";
+import { createInterface } from "node:readline";
 import { createServer, type ServerResponse } from "node:http";
 import { WebSocket } from "ws";
 import { setTimeout as wait } from "node:timers/promises";
@@ -20,7 +21,8 @@ import { randomUUID, randomBytes } from "node:crypto";
 import assert from "node:assert/strict";
 
 const windows = process.platform === "win32";
-const direct = process.env.MW_DIRECT === "1";
+const local = process.env.MW_LOCAL === "1";
+const direct = local || process.env.MW_DIRECT === "1";
 const dir = mkdtempSync(
   windows
     ? join((await import("node:os")).tmpdir(), "mw-e2e-")
@@ -37,7 +39,9 @@ assert.ok(
 const work = join(dir, "work"),
   hubHome = join(dir, "hub"),
   home = join(dir, "codex"),
-  sock = join(dir, "engine.sock");
+  sock = local
+    ? join(home, "app-server-control", "app-server-control.sock")
+    : join(dir, "engine.sock");
 for (const d of [work, hubHome, home]) mkdirSync(d, { mode: 0o700 });
 async function until(fn: () => unknown, label: string, timeout = 20000) {
   const t = Date.now();
@@ -47,7 +51,26 @@ async function until(fn: () => unknown, label: string, timeout = 20000) {
   }
 }
 let pending: ServerResponse | undefined;
+let sawOutput = false;
 const model = createServer((req, res) => {
+  if (local) {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk.toString()));
+    req.on("end", () => {
+      if (!body.startsWith("{")) return;
+      const messages = JSON.parse(body).input;
+      if (
+        Array.isArray(messages) &&
+        messages.some(
+          (m) =>
+            m.type === "function_call_output" &&
+            typeof m.output === "string" &&
+            m.output.includes("MW_APPROVAL_TEST"),
+        )
+      )
+        sawOutput = true;
+    });
+  }
   req.resume();
   if (!req.url?.endsWith("/responses")) {
     res.writeHead(404).end();
@@ -55,19 +78,30 @@ const model = createServer((req, res) => {
   }
   pending = res;
 });
-function finish() {
+function finish(approval = false) {
   assert.ok(pending);
   const id = "resp_" + randomUUID();
   const events = [
     { type: "response.created", response: { id } },
     {
       type: "response.output_item.done",
-      item: {
-        type: "message",
-        id: "msg_" + randomUUID(),
-        role: "assistant",
-        content: [{ type: "output_text", text: "MW_TEST_PASS" }],
-      },
+      item: approval
+        ? {
+            type: "function_call",
+            name: "exec_command",
+            call_id: "call_" + randomUUID(),
+            arguments: JSON.stringify({
+              cmd: "echo MW_APPROVAL_TEST",
+              sandbox_permissions: "require_escalated",
+              justification: "MultiWork harmless approval test",
+            }),
+          }
+        : {
+            type: "message",
+            id: "msg_" + randomUUID(),
+            role: "assistant",
+            content: [{ type: "output_text", text: "MW_TEST_PASS" }],
+          },
     },
     {
       type: "response.completed",
@@ -111,7 +145,11 @@ const env = {
         APPDATA: dir,
       }
     : {}),
-  ...(direct ? { MULTIWORK_CODEX_WS_PORT: String(enginePort) } : {}),
+  ...(local
+    ? { MULTIWORK_LOCAL_CONTROL: "1" }
+    : direct
+      ? { MULTIWORK_CODEX_WS_PORT: String(enginePort) }
+      : {}),
   PATH: process.env.PATH,
   HOME: dir,
   LANG: "en_US.UTF-8",
@@ -149,6 +187,7 @@ try {
     `model="test"
 model_provider="localtest"
 sandbox_mode="read-only"
+approval_policy="on-request"
 check_for_update_on_startup=false
 [model_providers.localtest]
 name="Local test fixture"
@@ -163,27 +202,58 @@ enabled=false
   const engine = child(process.env.MW_CODEX_EXE || "codex", [
     "app-server",
     "--listen",
-    direct ? endpoint : "unix://" + sock,
+    local ? "unix://" : direct ? endpoint : "unix://" + sock,
   ]);
+  if (local) engine.stderr.pipe(process.stderr);
   if (!direct) child(exe, ["hub"]);
   await until(
     async () =>
-      direct
-        ? fetch(endpoint.replace("ws:", "http:") + "/health").then(
-            () => true,
-            () => false,
-          )
-        : existsSync(sock) && existsSync(join(hubHome, "settings.json")),
+      local
+        ? existsSync(sock)
+        : direct
+          ? fetch(endpoint.replace("ws:", "http:") + "/health").then(
+              () => true,
+              () => false,
+            )
+          : existsSync(sock) && existsSync(join(hubHome, "settings.json")),
     "runtime",
   );
-  const socket = new WebSocket(direct ? endpoint : "ws+unix://" + sock + ":/");
-  ws = socket;
-  await once(socket, "open");
+  const socket = new EventEmitter();
+  let send: (text: string) => void;
+  if (local && (windows || process.env.MW_OWNER === "1")) {
+    const owner = child("dotnet", [
+      resolve("tests/socket-owner/bin/Release/net10.0/Owner.dll"),
+      sock,
+    ]);
+    owner.stderr.pipe(process.stderr);
+    const lines = createInterface({ input: owner.stdout });
+    lines.on("line", (line) =>
+      line === "ready" ? socket.emit("open") : socket.emit("message", line),
+    );
+    owner.on("exit", () => socket.emit("exit"));
+    send = (text) => owner.stdin.write(text + "\n");
+    await Promise.race([
+      once(socket, "open"),
+      once(socket, "exit").then(() => {
+        throw Error("Test owner exited");
+      }),
+    ]);
+  } else {
+    const client = new WebSocket(
+      local || !direct ? "ws+unix://" + sock + ":/" : endpoint,
+    );
+    ws = client;
+    client.on("message", (m) => socket.emit("message", m));
+    send = (text) => client.send(text);
+    await once(client, "open");
+  }
   let seq = 0;
   const replies = new Map<number, (message: any) => void>();
   let completed = 0;
   socket.on("message", (raw) => {
     const msg = JSON.parse(raw.toString());
+    if (local && msg.method?.includes("requestApproval"))
+      console.log("Owner approval", msg.method, msg.params.availableDecisions);
     if (msg.method === "turn/completed") completed++;
     replies.get(msg.id)?.(msg);
   });
@@ -199,14 +269,14 @@ enabled=false
         replies.delete(id);
         msg.error ? reject(Error(msg.error.message)) : resolve(msg.result);
       });
-      socket.send(JSON.stringify({ id, method, params }));
+      send(JSON.stringify({ id, method, params }));
     });
   }
   await rpc("initialize", {
     clientInfo: { name: "multiwork_test", version: "1" },
     capabilities: { experimentalApi: true },
   });
-  socket.send(JSON.stringify({ method: "initialized" }));
+  send(JSON.stringify({ method: "initialized" }));
   const threadId = (await rpc("thread/start", { cwd: work })).thread.id;
   const turn = () =>
     rpc("turn/start", {
@@ -288,6 +358,7 @@ enabled=false
         ingress.fingerprint +
         "\nPaired Mac\nn\ny\n",
     );
+    if (local) agent.stdin.write("y\n");
     if (!embedded) agent.stdin.write("y\n");
     await waitFor("仅连接指定编号");
     agent.stdin.write("1\n");
@@ -378,6 +449,23 @@ enabled=false
     assert.equal(send.status, 200);
   }
   await until(() => !!pending, "HAPI follow-up");
+  if (local) {
+    await card.getByText(/Local integration probe/).waitFor();
+    finish(true);
+    await card.getByText(/echo MW_APPROVAL_TEST/).waitFor();
+    await card.getByText("仅允许一次").waitFor({ timeout: 20000 });
+    await card.getByText("仅允许一次").click();
+    await card.getByText(/已向原进程发送决定/).waitFor();
+    await until(() => !!pending, "original engine received acceptance");
+    await until(
+      () => sawOutput,
+      "approved echo returned expected output",
+      5000,
+    );
+    console.log(
+      "PASS original process received one-time approval and returned echo output",
+    );
+  }
   finish();
   await until(() => completed === 2, "follow-up complete");
   assert.ok(

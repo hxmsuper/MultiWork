@@ -14,7 +14,8 @@ sealed class Bridge : IDisposable
     private readonly Follow follow = new();
     public string[] DesktopThreads => OperatingSystem.IsWindows() && native == null ? follow.Ids : [];
     public bool HasReplies => follow.Ids.Length > 0;
-    public object[] Replies() => follow.Read();
+    public async Task<object[]> Replies() => native?.Rich == true && Embedded ? await native.Report() : follow.Read();
+    public Task<bool> Decide(string session, string ticket, string decision) => native?.Decide(session, ticket, decision) ?? Task.FromResult(false);
     public bool Embedded => native?.Sessions.Length > 0 || hub != null && workers.Any(x => !x.Worker.HasExited);
     public async Task<bool> Send(string session, string text, string localId)
     {
@@ -26,7 +27,7 @@ sealed class Bridge : IDisposable
     public object State(string? anydesk, bool mesh, string? rustdesk)
     {
         var live = native?.Sessions ?? workers.Where(x => !x.Worker.HasExited).Select(x => x.Session).ToArray();
-        return new { direct = native != null, machineId = machine, attached = live, codex = status == "linked" && live.Length == 0 ? "failed" : status, anydesk, mesh, rustdesk, embedded = Embedded, following = follow.Ids };
+        return new { direct = native != null, machineId = machine, attached = live, codex = status == "linked" && live.Length == 0 ? "failed" : status, anydesk, mesh, rustdesk, embedded = Embedded, following = native?.Rich == true ? live : follow.Ids };
     }
 
     private Process Start(string exe, params string[] arguments)
@@ -78,6 +79,20 @@ sealed class Bridge : IDisposable
             {
                 Console.Write("已有本机 Codex WebSocket？仅输入可信 app-server 的 127.0.0.1 端口，普通窗口直接回车，选中记录后可通过授权桌面定位原会话：");
                 portText = Console.ReadLine();
+            }
+            var socketDir = Path.Combine(codex, "app-server-control");
+            if (embedded && !manualPort && string.IsNullOrWhiteSpace(portText) && (OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("MULTIWORK_LOCAL_CONTROL") == "1") && Directory.Exists(socketDir))
+            {
+                try
+                {
+                    var local = Path.Combine(socketDir, "app-server-control.sock");
+                    if (!Path.IsPathFullyQualified(local) || new DirectoryInfo(socketDir).Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new IOException();
+                    native = new LiveThread();
+                    await native.Connect(0, local);
+                    if (native.Sessions.Length > 0) { status = "linked"; return; }
+                }
+                catch { Console.WriteLine("原进程未提供兼容的本机控制接口，保留原任务。"); }
+                native?.Dispose(); native = null;
             }
             if (embedded && !string.IsNullOrWhiteSpace(portText))
             {
