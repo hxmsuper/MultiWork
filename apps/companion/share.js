@@ -103,7 +103,9 @@ function end(message) {
 }
 stop.onclick = () => end("共享已停止");
 window.addEventListener("pagehide", stop.onclick);
-function jpeg(session, previewMode, fast) {
+function jpeg(session, previewMode, fast, internet) {
+  // Bound relayed payloads independently of direct video and LAN previews.
+  const limit = internet ? (previewMode ? 20000 : 72000) : 480000;
   const { stream, preview } = session.items[session.screen];
   const canvas = session.canvas;
   const { videoWidth: w, videoHeight: h } = preview;
@@ -113,7 +115,7 @@ function jpeg(session, previewMode, fast) {
     : fast
       ? Math.min(1, 1280 / w, 720 / h)
       : Math.min(1, 1600 / w, 1000 / h);
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < (internet ? 7 : 4); i++) {
     canvas.width = Math.round(w * scale);
     canvas.height = Math.round(h * scale);
     canvas
@@ -122,7 +124,7 @@ function jpeg(session, previewMode, fast) {
     const data = canvas
       .toDataURL("image/jpeg", previewMode ? 0.52 : fast ? 0.65 : 0.78)
       .split(",")[1];
-    if (data.length <= 480000) return data;
+    if (data.length <= limit) return data;
     scale *= 0.7;
   }
   throw Error("Image too large");
@@ -334,7 +336,12 @@ start.onclick = async () => {
       session.sent = at;
       const frame =
         snapshot && state.viewing && state.profile !== "parked"
-          ? jpeg(session, state.profile === "preview", state.fast)
+          ? jpeg(
+              session,
+              state.profile === "preview",
+              state.fast,
+              state.internet,
+            )
           : undefined;
       // Limit fast fallback to ~6 Mbit/s including base64 and one request in flight.
       if (frame)

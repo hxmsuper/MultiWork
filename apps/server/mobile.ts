@@ -1,3 +1,6 @@
+import { relay } from "./relay.ts";
+import { internetAvailable, connect, type Connector } from "./tunnel.ts";
+import { internetWall } from "./internet.ts";
 import { installed, tailnet } from "./tailnet.ts";
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -20,10 +23,12 @@ export async function openWall(
   folder: string,
   port = 4182,
   trusted?: Awaited<ReturnType<typeof tailnet>>,
+  connector?: Connector,
 ) {
-  const { cert, key, fingerprint } = trusted ?? certificate(host, folder);
+  const tls = connector ? undefined : (trusted ?? certificate(host, folder));
+  const controller = new AbortController();
   const app = Fastify({
-    https: { cert, key },
+    ...(tls ? { https: { cert: tls.cert, key: tls.key } } : {}),
     bodyLimit: 49152,
     requestTimeout: 8000,
   });
@@ -41,6 +46,7 @@ export async function openWall(
   async function close() {
     if (closed) return;
     closed = true;
+    controller.abort();
     clearTimeout(timer);
     shares.release(owner);
     await app.close();
@@ -77,7 +83,9 @@ export async function openWall(
       .send(
         (await readFile("apps/web/index.html", "utf8")).replace(
           "<html ",
-          '<html data-wall="true" ',
+          connector
+            ? '<html data-wall="true" data-internet="true" '
+            : '<html data-wall="true" ',
         ),
       ),
   );
@@ -133,8 +141,22 @@ export async function openWall(
     setTimeout(() => void close(), 50);
     return { ok: true };
   });
-  shares.register(app, owner);
-  origin = await app.listen({ host, port });
+  shares.register(app, owner, !!connector);
+  if (connector) {
+    try {
+      origin = await internetWall(
+        app,
+        token,
+        connector,
+        () => void close(),
+        controller.signal,
+      );
+      expires = Date.now() + 300000;
+    } catch (err) {
+      await close();
+      throw err;
+    }
+  } else origin = await app.listen({ host, port });
   if (trusted) origin = "https://" + trusted.dns + ":" + new URL(origin).port;
   schedule();
   return {
@@ -145,11 +167,18 @@ export async function openWall(
         : {
             origin,
             tailnet: !!trusted,
-            fingerprint,
+            internet: !!connector,
+            provider:
+              connector === relay
+                ? "Tunnelmole"
+                : connector
+                  ? "Cloudflare"
+                  : undefined,
+            fingerprint: tls?.fingerprint,
             expires,
             approved,
             qr: token && attempts <= 5 ? origin + "/#join=" + token : undefined,
-            code,
+            code: connector ? "" : code,
             challenge,
             locked: attempts > 5 && !challenge && !approved,
           },
@@ -174,41 +203,64 @@ export function mobileAccess(
     busy = false;
   const info = () => ({
     tailnet: installed,
+    internet: true,
+    cloudflare: internetAvailable(),
     addresses: addresses(),
     viewer: viewer?.info(),
   });
   app.get("/gui/mobile", async () => info());
-  app.post<{ Body: { host?: string; challenge?: string; action: string } }>(
-    "/gui/mobile",
-    async (req, res) => {
-      if (busy) return res.code(409).send();
-      busy = true;
-      try {
-        const { host, action, challenge } = req.body ?? {};
-        if (action === "stop") {
-          await viewer?.close();
-          viewer = undefined;
-        } else if (action === "allow" && challenge) {
-          if (!viewer?.approve(challenge)) return res.code(409).send();
-        } else if (action === "tailnet" && installed && !viewer?.info()) {
-          const tls = await tailnet();
-          viewer = await openWall(shares, peers, tls.host, folder, 4182, tls);
-        } else if (
-          action === "start" &&
-          host &&
-          addresses().includes(host) &&
-          !viewer?.info()
-        )
-          viewer = await openWall(shares, peers, host, folder);
-        else return res.code(400).send();
-        return info();
-      } catch {
-        return res.code(503).send();
-      } finally {
-        busy = false;
-      }
-    },
-  );
+  app.post<{
+    Body: {
+      host?: string;
+      challenge?: string;
+      action: string;
+      consent?: boolean;
+      provider?: string;
+    };
+  }>("/gui/mobile", async (req, res) => {
+    if (busy) return res.code(409).send();
+    busy = true;
+    try {
+      const { host, action, challenge } = req.body ?? {};
+      if (action === "stop") {
+        await viewer?.close();
+        viewer = undefined;
+      } else if (action === "allow" && challenge) {
+        if (!viewer?.approve(challenge)) return res.code(409).send();
+      } else if (
+        action === "internet" &&
+        req.body.consent === true &&
+        (req.body.provider === "Tunnelmole" ||
+          (req.body.provider === "Cloudflare" && internetAvailable())) &&
+        !viewer?.info()
+      ) {
+        viewer = await openWall(
+          shares,
+          peers,
+          "127.0.0.1",
+          folder,
+          0,
+          undefined,
+          req.body.provider === "Tunnelmole" ? relay : connect,
+        );
+      } else if (action === "tailnet" && installed && !viewer?.info()) {
+        const tls = await tailnet();
+        viewer = await openWall(shares, peers, tls.host, folder, 4182, tls);
+      } else if (
+        action === "start" &&
+        host &&
+        addresses().includes(host) &&
+        !viewer?.info()
+      )
+        viewer = await openWall(shares, peers, host, folder);
+      else return res.code(400).send();
+      return info();
+    } catch {
+      return res.code(503).send();
+    } finally {
+      busy = false;
+    }
+  });
   app.addHook("onClose", async () => {
     await viewer?.close();
   });

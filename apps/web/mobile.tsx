@@ -1,13 +1,18 @@
+import { wallFetch, readInvitation, internet } from "./connection.ts";
 import { QRCodeSVG } from "qrcode.react";
 import { useState, useEffect } from "react";
 import { Smartphone, PanelsTopLeft } from "lucide-react";
 import type { Snapshot } from "../../packages/contracts/index.ts";
 import { ScreenWall, useWall } from "./wall.tsx";
 type Info = {
+  internet: boolean;
+  cloudflare: boolean;
   addresses: string[];
   tailnet: boolean;
   viewer?: {
     tailnet: boolean;
+    internet: boolean;
+    provider?: string;
     qr?: string;
     origin: string;
     expires: number;
@@ -19,7 +24,7 @@ type Info = {
   };
 };
 async function request(path: string, body?: unknown) {
-  const r = await fetch(
+  const r = await wallFetch(
     path,
     body
       ? {
@@ -36,7 +41,12 @@ export function MobileAccess() {
   const [info, set] = useState<Info>();
   const [error, warn] = useState("");
   const [busy, wait] = useState(false);
+  const [starting, progress] = useState(false);
+  const [provider, via] = useState("Tunnelmole");
+  const [consent, agree] = useState(false);
   async function update(data?: object) {
+    const external = data && "action" in data && data.action === "internet";
+    if (external) progress(true);
     if (data) {
       wait(true);
       warn("");
@@ -45,12 +55,18 @@ export function MobileAccess() {
       set(await request("/gui/mobile", data));
     } catch {
       warn(
-        data && "action" in data && data.action === "tailnet"
-          ? "请检查 Tailscale 登录状态、MagicDNS、HTTPS 证书权限和端口 4182。"
-          : "无法开启或更新入口，请检查网络、端口 4182 和确认码。",
+        external
+          ? "跨网入口启动失败，已关闭。请检查网络，或切换临时入口服务。"
+          : data && "action" in data && data.action === "tailnet"
+            ? "请检查 Tailscale 登录状态、MagicDNS、HTTPS 证书权限和端口 4182。"
+            : "无法开启或更新入口，请检查网络、端口 4182 和确认码。",
       );
     } finally {
-      if (data) wait(false);
+      if (external) progress(false);
+      if (data) {
+        agree(false);
+        wait(false);
+      }
     }
   }
   useEffect(() => {
@@ -70,8 +86,9 @@ export function MobileAccess() {
       {v ? (
         <>
           <p>
-            访问地址 <b>{v.origin}</b> ·{" "}
-            {new Date(v.expires).toLocaleTimeString()} 前有效
+            {v.internet ? v.provider + " 跨网访问已开启 · " : "访问地址 "}
+            <b>{v.origin}</b> · {new Date(v.expires).toLocaleTimeString()}{" "}
+            前有效
           </p>
           {v.approved ? (
             <p>
@@ -79,7 +96,13 @@ export function MobileAccess() {
             </p>
           ) : (
             <>
-              {v.tailnet ? (
+              {v.internet ? (
+                v.qr && (
+                  <p>
+                    请用系统相机扫描下方二维码，核对浏览器地址。仅限本人使用，不要转发。手机可以使用移动网络。
+                  </p>
+                )
+              ) : v.tailnet ? (
                 <p>
                   两端连接同一 Tailscale
                   网络，浏览器自动核验证书。遇到证书警告请停止连接。
@@ -95,7 +118,7 @@ export function MobileAccess() {
               )}
               {v.locked ? (
                 <p>尝试次数过多，请关闭并重新开启入口。</p>
-              ) : v.code ? (
+              ) : v.code || v.qr ? (
                 <p>
                   {v.qr && (
                     <>
@@ -107,11 +130,16 @@ export function MobileAccess() {
                         level="M"
                         marginSize={4}
                       />
-                      用系统相机扫码，核对地址后在浏览器打开。二维码仅限本人使用，请勿转发。
+                      {!v.internet &&
+                        "用系统相机扫码，核对地址后在浏览器打开。二维码仅限本人使用，请勿转发。"}
                       <br />
                     </>
                   )}
-                  或手动输入一次性访问码 <b>{v.code}</b>
+                  {!!v.code && (
+                    <>
+                      或手动输入一次性访问码 <b>{v.code}</b>
+                    </>
+                  )}
                 </p>
               ) : (
                 <>
@@ -141,6 +169,60 @@ export function MobileAccess() {
             开启独立 HTTPS
             入口，仅供一个浏览器扫码访问。原机仍需分别同意屏幕共享和控制。
           </p>
+          {info?.internet && (
+            <div className="internetOption">
+              <b>跨网扫码 · 测试版</b>
+              <p>
+                手机使用移动网络也能连接，无需安装应用或配置证书。仅在信任所选服务时开启。服务商提供网页与
+                HTTPS 转发，可见地址和流量信息。画面和输入另行加密。
+              </p>
+              <label>
+                临时入口服务
+                <select
+                  disabled={busy}
+                  value={provider}
+                  onChange={(e) => {
+                    via(e.target.value);
+                    agree(false);
+                  }}
+                >
+                  <option>Tunnelmole</option>
+                  {info.cloudflare && <option>Cloudflare</option>}
+                </select>
+              </label>
+              <p>
+                <a
+                  href={
+                    provider === "Cloudflare"
+                      ? "https://www.cloudflare.com/website-terms/"
+                      : "https://tunnelmole.com/docs/"
+                  }
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {provider}{" "}
+                  {provider === "Cloudflare" ? "服务条款" : "服务说明"}
+                </a>
+              </p>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={consent}
+                  disabled={busy}
+                  onChange={(e) => agree(e.target.checked)}
+                />
+                同意本次使用 {provider} 临时入口
+              </label>
+              <button
+                disabled={!consent || busy}
+                onClick={() =>
+                  update({ action: "internet", consent, provider })
+                }
+              >
+                {starting ? "正在建立安全连接…" : "生成跨网二维码"}
+              </button>
+            </div>
+          )}
           {info?.tailnet && (
             <>
               <p>
@@ -165,7 +247,7 @@ export function MobileAccess() {
               开启同屏访问 · {host}
             </button>
           ))}
-          {!info?.addresses.length && <p>请连接可信局域网。</p>}
+          {!info?.addresses.length && <p>未检测到普通局域网地址。</p>}
         </>
       )}
     </details>
@@ -201,10 +283,13 @@ export function MobileWall() {
       }
       if (alive) timer = window.setTimeout(refresh, 1800);
     }
-    const token = new URLSearchParams(location.hash.slice(1)).get("join");
-    if (location.hash) history.replaceState(null, "", "/");
+    const token = readInvitation();
+    if (internet && !token) {
+      warn("请从管理电脑扫描新二维码打开。");
+      return;
+    }
     if (token) {
-      void request("/mobile/join", { token })
+      void request("/mobile/join", internet ? {} : { token })
         .then((info) => {
           if (alive) set(info);
         })
@@ -269,6 +354,10 @@ export function MobileWall() {
         <section className="grant">
           <h2>确认码 {data.challenge}</h2>
           <p>请在管理电脑核对上述确认码并允许访问。</p>
+        </section>
+      ) : internet ? (
+        <section className="grant" role="status">
+          {error || "正在验证二维码…"}
         </section>
       ) : (
         <form

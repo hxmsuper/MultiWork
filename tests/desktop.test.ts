@@ -583,3 +583,64 @@ test("仅焦点设备交换单路视频，跨窗口、跨屏、撤权及重复�
     await app.close();
   }
 });
+
+test("跨网快速回退只为最近实际送达的画面接受延迟点击", async () => {
+  const { desktop } = await import("../apps/server/desktop.ts");
+  const { default: Fastify } = await import("fastify");
+  const app = Fastify(),
+    mobile = Fastify();
+  const id = randomUUID(),
+    viewer = randomUUID(),
+    grant = randomUUID();
+  const shares = desktop(
+    app,
+    () => "test",
+    () => {},
+    () => false,
+  );
+  shares.register(mobile, "approved", true);
+  const view = (revision: number, action = "read") =>
+    mobile.inject({
+      method: "POST",
+      url: "/api/v1/desktop/test",
+      payload: {
+        action,
+        viewer,
+        revision,
+        fast: true,
+        event: action === "input" ? { kind: "enter" } : undefined,
+      },
+    });
+  const update = (index = 0) =>
+    app.inject({
+      method: "POST",
+      url: "/agent/share",
+      payload: {
+        action: "update",
+        id,
+        grant,
+        frame: "/9j/" + Buffer.from([index]).toString("base64"),
+      },
+    });
+  try {
+    await app.inject({
+      method: "POST",
+      url: "/agent/share",
+      payload: { action: "start", id },
+    });
+    await view(0);
+    assert.equal((await update()).json().internet, true);
+    assert.equal((await view(0)).json().revision, 1);
+    await update();
+    assert.equal((await view(1)).json().frame, undefined);
+    for (let i = 0; i < 8; i++) await update(i + 1);
+    assert.equal((await view(2, "input")).statusCode, 409);
+    assert.equal((await view(1, "input")).statusCode, 200);
+    assert.equal((await update()).json().event.kind, "enter");
+    await new Promise((r) => setTimeout(r, 1850));
+    assert.equal((await view(1, "input")).statusCode, 409);
+  } finally {
+    await app.close();
+    await mobile.close();
+  }
+});

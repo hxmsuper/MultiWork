@@ -89,6 +89,7 @@ const offer = z
   .strict();
 type Share = {
   fast?: boolean;
+  internet?: boolean;
   capable?: boolean;
   rtc?: z.infer<typeof offer> & { answer?: string };
   wake?: () => void;
@@ -101,6 +102,7 @@ type Share = {
   profile?: "preview" | "focus" | "parked";
   frame?: string;
   revision: number;
+  delivered?: { revision: number; at: number }[];
   grant?: string;
   screen: number;
   count: number;
@@ -236,7 +238,15 @@ export function desktop(
     const streaming = !!(matching && rtc?.answer && rtc.live);
     if (s.viewer && (m.frame || streaming) && s.profile !== "parked") {
       s.frameAt = Date.now();
-      if (m.frame) {
+      // Repeated screenshots of an unchanged remote desktop refresh liveness
+      // without invalidating the displayed image or retransmitting its bytes.
+      if (
+        m.frame &&
+        (!s.internet ||
+          s.frame !== m.frame ||
+          s.grant !== m.grant ||
+          s.first > s.revision)
+      ) {
         s.frame = m.frame;
         s.revision++;
       }
@@ -249,6 +259,7 @@ export function desktop(
       s.wake?.();
       s.pending = undefined;
       s.first = s.revision;
+      s.delivered = undefined;
     }
     s.grant = grant;
     const event =
@@ -259,6 +270,7 @@ export function desktop(
     return {
       viewing: !!s.viewer,
       ...(s.fast ? { fast: true } : {}),
+      ...(s.internet ? { internet: true } : {}),
       ...(s.grant && s.capable ? { wait: true } : {}),
       rtc: rtc && {
         id: rtc.id,
@@ -281,7 +293,7 @@ export function desktop(
     viewer: z.string().uuid(),
     revision: z.number().int(),
   });
-  function register(target: FastifyInstance, owner: string) {
+  function register(target: FastifyInstance, owner: string, internet = false) {
     target.post<{ Params: { peer: string } }>(
       "/api/v1/desktop/:peer",
       async (req, res) => {
@@ -328,7 +340,15 @@ export function desktop(
           if (
             m.revision < 1 ||
             m.revision > s.revision ||
-            s.revision - m.revision > 3 ||
+            // A cellular round trip can span many fast JPEG captures. Only extend
+            // the revision window for a frame actually sent to this viewer recently.
+            (s.revision - m.revision > 3 &&
+              !(
+                internet &&
+                s.delivered?.some(
+                  (f) => f.revision === m.revision && Date.now() - f.at < 1800,
+                )
+              )) ||
             Date.now() - (s.frameAt ?? 0) > 1800 ||
             s.pending
           )
@@ -362,8 +382,15 @@ export function desktop(
           s.rtc = undefined;
         else if (m.rtc.id === s.rtc?.id) s.rtc.live = m.rtc.live;
         else if (m.rtc.offer && s.frame) s.rtc = { ...m.rtc, live: false };
+        s.internet = internet;
         s.fast =
           !!m.fast && s.profile === "focus" && !s.rtc && s.target === undefined;
+        if (internet && s.grant && s.frame && m.revision !== s.revision) {
+          s.delivered = [
+            { revision: s.revision, at: s.frameAt ?? 0 },
+            ...(s.delivered ?? []).slice(0, 5),
+          ];
+        } else if (!s.grant) s.delivered = undefined;
         s.owner = owner;
         s.viewer = m.viewer;
         s.viewerAt = Date.now();

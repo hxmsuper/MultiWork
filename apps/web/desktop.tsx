@@ -1,3 +1,4 @@
+import { wallFetch } from "./connection.ts";
 import { receiveVideo } from "./stream.ts";
 import { useEffect, useRef, useState, useLayoutEffect } from "react";
 export function Desktop({
@@ -150,7 +151,7 @@ export function Desktop({
       slot = 0,
       timer: number | undefined;
     async function signal(action: string, event?: object, target = slot) {
-      const r = await fetch("/api/v1/desktop/" + peer, {
+      const r = await wallFetch("/api/v1/desktop/" + peer, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -188,8 +189,12 @@ export function Desktop({
         await signal("input", event);
         notice("已排队，请核对画面");
         return true;
-      } catch {
-        notice("未确认输入，请核对画面与授权");
+      } catch (e) {
+        notice(
+          e instanceof Error && e.message === "409"
+            ? "操作已拒绝，请等画面更新后再操作"
+            : "未确认输入，请核对画面与授权",
+        );
         return false;
       }
     };

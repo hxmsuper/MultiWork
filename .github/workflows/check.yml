@@ -18,6 +18,7 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run test:browser
+      - run: node --import tsx tests/internet.ts
   windows:
     outputs:
       artifact: ${{ steps.package.outputs.artifact-id }}
@@ -83,6 +84,8 @@ jobs:
           $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
           if ($shortcut.Arguments -ne '--gui' -or $shortcut.TargetPath -ne "$app\MultiWork.exe") { throw "Invalid launch entry" }
           $env:MW_GUI_EXE = $shortcut.TargetPath
+          node --import tsx tests/internet.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --import tsx tests/wall.ts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --import tsx tests/gui.ts
@@ -127,6 +130,11 @@ jobs:
           "$MW_GUI_EXE" --check-hub
           node --import tsx tests/gui.ts
           node --import tsx tests/wall.ts
+          node --import tsx tests/internet.ts
+      - name: Verify optional Cloudflare HTTPS with a synthetic screen only
+        if: github.repository == 'hxmsuper/MultiWork' && github.event_name == 'push' && github.ref_type == 'branch' && endsWith(github.ref_name, '-public-smoke')
+        timeout-minutes: 4
+        run: node --import tsx tests/internet.ts --external --cloudflare
       - uses: actions/upload-artifact@v6
         id: package
         with:
@@ -135,7 +143,7 @@ jobs:
           retention-days: 7
 
   stage:
-    if: github.repository == 'hxmsuper/MultiWork' && github.event_name == 'push' && github.ref == 'refs/tags/v0.12.0-alpha.1'
+    if: github.repository == 'hxmsuper/MultiWork' && github.event_name == 'push' && github.ref == 'refs/tags/v0.13.0-alpha.1'
     needs: [demo, windows, macos]
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -168,5 +176,5 @@ jobs:
           test "$(head -c 4 "$mac")" = "xar!"
           sha256sum "$mac" "$win" | tee SHA256SUMS
           sha256sum SHA256SUMS
-          gh api -H "Accept: application/vnd.github.raw+json" "repos/$GH_REPO/contents/docs/RELEASE-0.12.md?ref=$GITHUB_SHA" > release.md
-          gh release create "$GITHUB_REF_NAME" --verify-tag --target "$GITHUB_SHA" --draft --prerelease --title 'MultiWork 0.12.0 Alpha 1 · WebRTC 流畅远控与扫码同屏' --notes-file release.md "$mac" "$win" SHA256SUMS
+          gh api -H "Accept: application/vnd.github.raw+json" "repos/$GH_REPO/contents/docs/RELEASE-0.13.md?ref=$GITHUB_SHA" > release.md
+          gh release create "$GITHUB_REF_NAME" --verify-tag --target "$GITHUB_SHA" --draft --prerelease --title 'MultiWork 0.13.0 Alpha 1 · 免配证书的跨网扫码同屏' --notes-file release.md "$mac" "$win" SHA256SUMS

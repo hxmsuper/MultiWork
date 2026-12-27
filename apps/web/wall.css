@@ -435,3 +435,20 @@ body:has(.maximized) {
   margin: 12px auto;
   border-radius: 10px;
 }
+
+.internetOption {
+  padding: 16px;
+  background: #eef3ff;
+  border-radius: 12px;
+}
+.internetOption label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  line-height: 1.45;
+}
+.internetOption input {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}

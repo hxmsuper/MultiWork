@@ -7,10 +7,10 @@ import { chromium, type Page } from "playwright-core";
 import { gateway } from "../apps/server/lan.ts";
 import { createApp } from "../apps/server/app.ts";
 import { companionPath } from "./companion-path.ts";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import assert from "node:assert/strict";
@@ -165,6 +165,46 @@ try {
   );
   console.log(
     "PASS GUI pairing, one-use code, reorder-safe consent, queue fallback and hidden sessions",
+  );
+  const connector = join(
+    dirname(exe),
+    windows ? "cloudflared.exe" : "cloudflared",
+  );
+  assert.match(
+    execFileSync(connector, ["--version"], {
+      encoding: "utf8",
+      windowsHide: true,
+    }),
+    /cloudflared version 2026\.12\.2/,
+  );
+  await manager.locator(".mobileAccess summary").click();
+  const internet = button(manager, "生成跨网二维码");
+  await internet.waitFor();
+  assert.ok(await internet.isDisabled());
+  await manager.getByLabel(/同意本次使用 Tunnelmole/).check();
+  assert.ok(await internet.isEnabled());
+  await manager.getByLabel("临时入口服务").selectOption("Cloudflare");
+  assert.ok(await internet.isDisabled());
+  await manager.getByLabel(/同意本次使用 Cloudflare/).check();
+  assert.ok(await internet.isEnabled());
+  assert.equal(
+    await manager.evaluate(
+      async () =>
+        (
+          await fetch("/gui/mobile", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              action: "internet",
+              provider: "Cloudflare",
+            }),
+          })
+        ).status,
+    ),
+    400,
+  );
+  console.log(
+    "PASS installed connector, internet off by default, explicit consent required",
   );
   // Feed the installed dashboard a loopback-only invitation, then decode the actual SVG.
   const guest = await openWall(

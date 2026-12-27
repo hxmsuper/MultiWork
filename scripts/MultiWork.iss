@@ -1,7 +1,7 @@
 [Setup]
 AppId=org.multiwork.desktop
 AppName=MultiWork
-AppVersion=0.12.0-alpha.1
+AppVersion=0.13.0-alpha.1
 AppPublisher=MultiWork
 AppPublisherURL=https://github.com/hxmsuper/MultiWork
 DefaultDirName={localappdata}\Programs\MultiWork
