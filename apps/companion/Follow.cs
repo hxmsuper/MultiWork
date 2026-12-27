@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -71,13 +73,34 @@ sealed class Follow
             .Select(x => x.GetProperty("text").GetString());
         return (user ? "user" : "assistant", string.Join("\n", parts));
     }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern uint GetLongPathNameW(string shortPath, StringBuilder longPath, uint size);
+
+    // A Windows temp/profile directory can have both an 8.3 alias and a
+    // long name. Compare the full canonical paths, never just the filename.
+    static string Canonical(string path)
+    {
+        if (!OperatingSystem.IsWindows()) return Path.GetFullPath(path);
+        if (path.StartsWith(@"\\?\", StringComparison.Ordinal) &&
+            path.Length > 6 && char.IsAsciiLetter(path[4]) && path[5] == ':') path = path[4..];
+        path = Path.GetFullPath(path);
+        if (!path.Contains('~')) return path;
+        var buffer = new StringBuilder(32768);
+        uint n = GetLongPathNameW(path, buffer, (uint)buffer.Capacity);
+        return n > 0 && n < buffer.Capacity ? buffer.ToString() : path;
+    }
+
+    public static bool SamePath(string path, string file) =>
+        Path.IsPathFullyQualified(path) && Canonical(path).Equals(Canonical(file),
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
     public static bool Valid(FileInfo file, string? root)
     {
-        if (!file.Exists) return false;
+        if (root == null || !file.Exists) return false;
         for (FileSystemInfo? f = file; f != null; f = f is FileInfo fi ? fi.Directory : ((DirectoryInfo)f).Parent)
         {
             if (f.Attributes.HasFlag(FileAttributes.ReparsePoint)) return false;
-            if (string.Equals(f.FullName, root, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return true;
+            if (f is DirectoryInfo && SamePath(f.FullName, root)) return true;
         }
         return false;
     }

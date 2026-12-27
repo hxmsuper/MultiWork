@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
-using System.Runtime.InteropServices;
 
 // A secondary app-server can use the persisted submission queue. It never
 // resumes a thread, starts a turn, or receives the original client's approvals.
@@ -9,27 +8,6 @@ sealed class CodexQueue(string home, string executable)
 {
     readonly Dictionary<string, FileInfo> grants = new();
     public string[] Ids => grants.Keys.ToArray();
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-    static extern uint GetLongPathNameW(string shortPath, StringBuilder longPath, uint size);
-
-    // A Windows temp/profile directory can have both an 8.3 alias and a
-    // long name. Compare the full canonical paths, never just the filename.
-    static string Canonical(string path)
-    {
-        if (!OperatingSystem.IsWindows()) return Path.GetFullPath(path);
-        if (path.StartsWith(@"\\?\", StringComparison.Ordinal) &&
-            path.Length > 6 && char.IsAsciiLetter(path[4]) && path[5] == ':') path = path[4..];
-        path = Path.GetFullPath(path);
-        if (!path.Contains('~')) return path;
-        var buffer = new StringBuilder(32768);
-        uint n = GetLongPathNameW(path, buffer, (uint)buffer.Capacity);
-        return n > 0 && n < buffer.Capacity ? buffer.ToString() : path;
-    }
-
-    static bool SameRecord(string path, string file) =>
-        Path.IsPathFullyQualified(path) && Canonical(path).Equals(Canonical(file),
-            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     public static string? Find()
     {
@@ -135,7 +113,7 @@ sealed class CodexQueue(string home, string executable)
                     row.TryGetProperty("attachedToThreadId", out var parent) && parent.ValueKind != JsonValueKind.Null ||
                     row.GetProperty("path").GetString() is not string path) return Reject("not a persistent root");
                 stage = "path";
-                if (!SameRecord(path, file.FullName)) return Reject("record mismatch");
+                if (!Follow.SamePath(path, file.FullName)) return Reject("record mismatch");
                 if (text == null)
                     return (await Call("thread/queue/list", new { threadId, limit = 1 })).GetProperty("data").ValueKind == JsonValueKind.Array;
                 var result = await Call("thread/queue/add", new { threadId, clientUserMessageId = requestId, input = new[] { new { type = "text", text } } });
