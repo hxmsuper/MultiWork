@@ -10,9 +10,13 @@ MultiWork 是一个计划完全开源、可自托管的项目。控制端和执�
 | [技术开发计划](DEVELOPMENT.md) | 领取开发任务、设计接口、执行测试和发布 |
 | [上游研究](RESEARCH.md) | 核对 HAPI、MeshCentral 的源码依据和限制 |
 
+## 添加电脑
+
+[安装连接助手并使用一次性配对码](docs/PAIRING.md)。设备状态、Codex 会话控制和远程桌面分别授权。
+
 ## 接入真实 Codex 会话
 
-当前版本 0.2.0-alpha.1。支持 HAPI 会话汇总、待办、搜索、多屏独立窗口、私网 HTTPS，以及可选 MeshCentral 清单与远程桌面跳转。运行前准备 Node.js 22、npm 和已登录的 HAPI 环境。
+当前版本 0.3.0-alpha.1。支持 HAPI 会话汇总、待办、搜索、多屏独立窗口、私网 HTTPS，以及可选 MeshCentral 清单与远程桌面跳转。运行前准备 Node.js 22、npm 和已登录的 HAPI 环境。
 
 ```sh
 npm ci

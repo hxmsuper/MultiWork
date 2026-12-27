@@ -1,3 +1,4 @@
+import { pairing } from "./pair.ts";
 import Fastify from "fastify";
 import { readFile } from "node:fs/promises";
 import { initial, transition } from "../../packages/connectors/mock.ts";
@@ -29,10 +30,18 @@ export function createApp(config?: Live) {
   });
   if (config) {
     protect(app, config);
-    watch(app, config, (patch) => {
+    const publish = (patch: Partial<Snapshot>) => {
       state = { ...state, ...patch, revision: state.revision + 1 };
       listeners.forEach((fn) => fn());
-    });
+    };
+    pairing(
+      app,
+      config.peersFile,
+      config.publicOrigin,
+      publish,
+      config.meshInvite,
+    );
+    watch(app, config, publish);
   }
   for (const [url, path, type] of [
     ["/", "apps/web/index.html", "text/html"],

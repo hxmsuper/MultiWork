@@ -16,6 +16,13 @@ export type Snapshot = {
   online: boolean;
   observedAt: number;
   devices: Device[];
+  peers?: {
+    name: string;
+    id: string;
+    os: string;
+    seen: number;
+    recent: { label: string; time: number }[] | null;
+  }[];
   live?: boolean;
   issue?: string;
   mesh?: {

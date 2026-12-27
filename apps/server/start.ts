@@ -18,6 +18,7 @@ const config = z.object({
     .object({
       api: z.string(),
       web: z.string().optional(),
+      invite: z.string().optional(),
       user: z.string(),
       password: z.string(),
       bindings: z.record(z.string(), z.string()).default({}),
@@ -35,6 +36,16 @@ if (
     ))
 )
   throw Error("Require private IPv4 bind and publicOrigin");
+if (c?.mesh?.invite) {
+  const invite = new URL(c.mesh.invite);
+  if (
+    invite.protocol !== "https:" ||
+    invite.username ||
+    invite.password ||
+    invite.origin !== new URL(c.mesh.web ?? c.mesh.api).origin
+  )
+    throw Error("Require same-origin MeshCentral HTTPS invitation");
+}
 const app = createApp(
   c
     ? {
@@ -42,6 +53,8 @@ const app = createApp(
           ? { cert: readFileSync(tls.certFile), key: readFileSync(tls.keyFile) }
           : undefined,
         key: c.key,
+        meshInvite: c.mesh?.invite,
+        peersFile: file + ".devices.local.json",
         publicOrigin: c.publicOrigin,
         read: hapi(c.hapi.api, c.hapi.token, c.hapi.web),
         readMesh: c.mesh

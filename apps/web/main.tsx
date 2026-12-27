@@ -1,3 +1,4 @@
+import { Pair } from "./pair.tsx";
 import { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -130,6 +131,7 @@ function App() {
         </nav>
       </header>
       <main>
+        {s.live && !pin && <Pair peers={s.peers} />}
         <section className="intro">
           <div>
             <h1>工作总览</h1>

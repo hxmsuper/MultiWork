@@ -3,6 +3,8 @@ import type { FastifyInstance } from "fastify";
 import type { Device, Snapshot } from "../../packages/contracts/index.ts";
 import { origin } from "../../packages/connectors/hapi.ts";
 export type Live = {
+  peersFile?: string;
+  meshInvite?: string;
   tls?: { cert: Buffer; key: Buffer };
   key: string;
   publicOrigin?: string;
@@ -46,6 +48,12 @@ export function protect(app: FastifyInstance, config: Live) {
       (!remote && !/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.host))
     )
       return res.code(403).send();
+    if (
+      req.method === "POST" &&
+      !req.headers.origin &&
+      ["/agent/enroll", "/agent/heartbeat"].includes(req.url)
+    )
+      return;
     if (
       (req.method === "POST" || req.headers.origin) &&
       req.headers.origin !== here

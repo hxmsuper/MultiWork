@@ -7,3 +7,9 @@ dist/
 .multiwork/
 *.pem
 *.key
+
+apps/companion/bin/
+apps/companion/obj/
+artifacts/
+
+*.local.json.tls/
