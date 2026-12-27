@@ -278,3 +278,104 @@ a {
     font-size: 15px;
   }
 }
+.login {
+  max-width: 400px;
+  margin: 12vh auto;
+  background: white;
+  padding: 28px;
+  border-radius: 16px;
+}
+.login form,
+.login label {
+  display: grid;
+  gap: 14px;
+  margin-top: 20px;
+}
+input {
+  border: 1px solid #bcc5d5;
+  border-radius: 8px;
+  padding: 12px;
+  min-width: 0;
+  font: inherit;
+}
+.login button {
+  background: #3547bf;
+  color: white;
+}
+nav {
+  min-height: 74px;
+  height: auto;
+  flex-wrap: wrap;
+  padding: 10px 0;
+}
+nav button {
+  font-size: 13px;
+}
+.tools,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.actions a,
+.row a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.actions a {
+  padding: 8px;
+  background: #eef1ff;
+  border-radius: 9px;
+  margin-top: 8px;
+  text-decoration: none;
+}
+.wall,
+.focus {
+  margin: 24px 0;
+}
+.wall .cards {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+}
+.wall .device {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  align-content: center;
+  min-height: 160px;
+}
+aside,
+.layout > section,
+.device div,
+.row b {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 500px) {
+  .device {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+  .intro h1 {
+    font-size: 24px;
+  }
+  nav span {
+    gap: 4px;
+  }
+  nav small {
+    font-size: 11px;
+  }
+}
+
+input[type="search"] {
+  width: 100%;
+  margin-bottom: 14px;
+}
+.message {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.bar {
+  flex-wrap: wrap;
+}

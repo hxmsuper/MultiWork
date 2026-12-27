@@ -5,12 +5,27 @@ export type Device = {
   os: string;
   project: string;
   task: string;
-  status: "running" | "waiting" | "unknown";
+  status: "running" | "waiting" | "unknown" | "connected" | "inactive";
   agent: string;
+  machineId?: string;
+  sessionUrl?: string;
+  requests?: number;
 };
 export type Snapshot = {
   revision: number;
   online: boolean;
   observedAt: number;
   devices: Device[];
+  live?: boolean;
+  issue?: string;
+  mesh?: {
+    online: boolean;
+    nodes: {
+      id: string;
+      name: string;
+      connected: boolean;
+      url: string;
+      machineId?: string;
+    }[];
+  };
 };
