@@ -1,3 +1,4 @@
+import { companionPath } from "./companion-path.ts";
 import { gateway } from "../apps/server/lan.ts";
 import { createApp } from "../apps/server/app.ts";
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
@@ -30,24 +31,18 @@ try {
     "private content",
   );
   const launch = (args: string[]) =>
-    spawn(
-      process.platform === "win32"
-        ? "./artifacts/win-x64/MultiWork.exe"
-        : "./artifacts/osx-arm64/MultiWork",
-      args,
-      {
-        env: {
-          ...process.env,
-          HOME: dir,
-          HAPI_HOME: join(dir, "isolated-hapi"),
-          MULTIWORK_BROWSER_TEST: "1",
-          XDG_DATA_HOME: dir,
-          MULTIWORK_DEVICE_HOME: dir,
-          CODEX_HOME: dir,
-          DOTNET_BUNDLE_EXTRACT_BASE_DIR: dir,
-        },
+    spawn(companionPath, args, {
+      env: {
+        ...process.env,
+        HOME: dir,
+        HAPI_HOME: join(dir, "isolated-hapi"),
+        MULTIWORK_BROWSER_TEST: "1",
+        XDG_DATA_HOME: dir,
+        MULTIWORK_DEVICE_HOME: dir,
+        CODEX_HOME: dir,
+        DOTNET_BUNDLE_EXTRACT_BASE_DIR: dir,
       },
-    );
+    });
   const proc = launch(["--once"]);
   const closed = once(proc, "close");
   proc.stdout.pipe(process.stdout);
@@ -79,6 +74,30 @@ try {
   writeFileSync(
     log,
     line("first") +
+      JSON.stringify({
+        type: "event_msg",
+        payload: {
+          type: "item_completed",
+          thread_id: thread,
+          item: {
+            type: "UserMessage",
+            content: [{ type: "text", text: "private prompt" }],
+          },
+        },
+      }) +
+      "\n" +
+      JSON.stringify({
+        type: "event_msg",
+        payload: {
+          type: "item_completed",
+          thread_id: "00000000-0000-4000-8000-000000000001",
+          item: {
+            type: "AgentMessage",
+            content: [{ type: "Text", text: "other thread" }],
+          },
+        },
+      }) +
+      "\n" +
       JSON.stringify({
         type: "response_item",
         payload: {
@@ -116,6 +135,12 @@ try {
             ).json()
           ).replies[0].reply;
         assert.equal(await read(), "first");
+        const only = await (
+          await fetch(base + "/replies", { headers: { cookie } })
+        ).json();
+        assert.deepEqual(only.replies, [
+          { id: thread, reply: "first", history: [] },
+        ]);
         assert.equal((await fetch(base + "/replies")).status, 401);
         assert.equal(
           (
@@ -123,6 +148,20 @@ try {
               method: "POST",
               headers: { cookie, origin, "content-type": "application/json" },
               body: JSON.stringify({ session: thread, text: "blocked" }),
+            })
+          ).status,
+          403,
+        );
+        assert.equal(
+          (
+            await fetch(base + "/message", {
+              method: "POST",
+              headers: { cookie, origin, "content-type": "application/json" },
+              body: JSON.stringify({
+                session: thread,
+                text: "cannot queue after read-only grant",
+                queue: true,
+              }),
             })
           ).status,
           403,

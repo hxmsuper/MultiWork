@@ -40,6 +40,7 @@ type Pending = {
   id: string;
   session: string;
   text?: string;
+  queue?: true;
   ticket?: string;
   decision?: "accept" | "decline";
   taken: boolean;
@@ -47,7 +48,7 @@ type Pending = {
 };
 export function threads(
   app: FastifyInstance,
-  canSend: (peer: string, session: string) => boolean,
+  canSend: (peer: string, session: string, queue?: boolean) => boolean,
 ) {
   const pending = new Map<string, Pending>();
   const latest = new Map<
@@ -83,7 +84,11 @@ export function threads(
       const body = z
         .union([
           z
-            .object({ session, text: z.string().trim().min(1).max(4000) })
+            .object({
+              session,
+              text: z.string().trim().min(1).max(4000),
+              queue: z.literal(true).optional(),
+            })
             .strict(),
           z
             .object({
@@ -95,7 +100,14 @@ export function threads(
         ])
         .safeParse(req.body);
       if (!body.success) return res.code(400).send();
-      if (!canSend(peer, body.data.session)) return res.code(403).send();
+      if (
+        !canSend(
+          peer,
+          body.data.session,
+          "queue" in body.data && body.data.queue,
+        )
+      )
+        return res.code(403).send();
       if ("ticket" in body.data) {
         const { session, ticket, decision } = body.data;
         const item = latest.get(peer);
@@ -142,7 +154,7 @@ export function threads(
       else latest.delete(peer);
       const p = pending.get(peer);
       if (!p) return;
-      if (!canSend(peer, p.session)) {
+      if (!canSend(peer, p.session, p.queue)) {
         p.finish(410);
         return;
       }
@@ -166,6 +178,7 @@ export function threads(
         id: p.id,
         session: p.session,
         text: p.text,
+        queue: p.queue,
         ticket: p.ticket,
         decision: p.decision,
       };

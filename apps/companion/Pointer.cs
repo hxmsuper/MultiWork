@@ -138,7 +138,7 @@ static class Pointer
             var end = kind == "drag" ? Location("toX", "toY") : start;
             var delta = kind == "wheel" ? input.GetProperty("steps").GetInt32() : 0;
             if (Math.Abs((long)delta) > 8) throw new InvalidDataException();
-            if (Testing) { Console.WriteLine($"TEST input {kind} display {display.Id}"); if (!OperatingSystem.IsMacOS()) return; }
+            if (Testing) { Console.WriteLine($"TEST input {kind} display {display.Id} at {Math.Round(start.x)},{Math.Round(start.y)}"); if (!OperatingSystem.IsMacOS()) return; }
             bool win = OperatingSystem.IsWindows();
             var old = win ? SetThreadDpiAwarenessContext(-4) : IntPtr.Zero;
             var current = start;

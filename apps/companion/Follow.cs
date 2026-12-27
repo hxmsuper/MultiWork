@@ -7,6 +7,7 @@ sealed class Follow
     string? rootPath;
     readonly Dictionary<string, FileInfo> files = new();
     public string[] Ids => files.Keys.ToArray();
+    public readonly Dictionary<string, FileInfo> Requested = new();
     readonly HashSet<string> shared = new();
     public object[] Read() => files.Select(entry =>
     {
@@ -15,7 +16,7 @@ sealed class Follow
         history.Reverse();
         return new { id = entry.Key, reply, history };
     }).ToArray();
-    public void Select(string home, IEnumerable<(string Session, string Thread)>? linked = null)
+    public void Select(string home, IEnumerable<(string Session, string Thread)>? linked = null, bool queue = false)
     {
         try
         {
@@ -36,28 +37,56 @@ sealed class Follow
             var recent = records.Take(12).ToArray();
             if (recent.Length == 0) return;
             for (int i = 0; i < recent.Length; i++) Console.WriteLine($"{i + 1}. {recent[i].LastWriteTime:g} · {recent[i].Name[^14..^6]}");
-            Console.Write("只读跟踪最近记录，向工作台共享最新助手回复（可能含敏感信息，最多 2000 字）。输入编号只共享最新回复；编号前加 +（如 +1）另授权共享近期用户和助手文字，可能包含敏感信息。逗号分隔，回车跳过：");
-            foreach (var item in (Console.ReadLine() ?? "").Split(',').Distinct().Take(8))
-                if (int.TryParse(item, out int n) && n >= 1 && n <= recent.Length)
-                {
-                    var key = recent[n - 1].Name[^42..^6];
-                    files[key] = recent[n - 1];
-                    if (item.Trim().StartsWith('+')) shared.Add(key);
-                }
+            Console.WriteLine("仅编号共享最新助手回复。+ 加编号（如 +1）共享近期用户和助手文字，可能包含敏感信息。");
+            if (queue) Console.WriteLine("q 加编号（如 q1）同时共享近期对话并允许工作台排队提交任务，可能修改文件。任务可能稍后执行，断开连接不会取消已排队任务。审批仍在原窗口。");
+            Console.Write("按编号授权，逗号分隔，最多 8 个，回车跳过：");
+            foreach (var item in (Console.ReadLine() ?? "").Split(',', StringSplitOptions.TrimEntries).Distinct().Take(8))
+            {
+                bool enqueue = queue && item.StartsWith('q');
+                bool history = item.StartsWith('+') || enqueue;
+                var number = history ? item[1..] : item;
+                if (!int.TryParse(number, System.Globalization.NumberStyles.None, null, out int n) || n < 1 || n > recent.Length) continue;
+                var key = recent[n - 1].Name[^42..^6];
+                files[key] = recent[n - 1];
+                if (enqueue) Requested[key] = recent[n - 1];
+                if (history) shared.Add(key);
+            }
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+    }
+    // Read only completed chat events. Raw user input can include the entire
+    // environment and instructions, even when its role is "user".
+    static (string role, string? text)? ChatEvent(JsonElement payload, string? type, string threadId)
+    {
+        if (type is "agent_message" or "user_message")
+            return (type == "user_message" ? "user" : "assistant", payload.GetProperty("message").GetString());
+        if (type != "item_completed" || payload.GetProperty("thread_id").GetString() != threadId) return null;
+        var item = payload.GetProperty("item");
+        var kind = item.GetProperty("type").GetString();
+        if (kind is not ("UserMessage" or "AgentMessage")) return null;
+        bool user = kind == "UserMessage";
+        var parts = item.GetProperty("content").EnumerateArray()
+            .Where(x => x.GetProperty("type").GetString() == (user ? "text" : "Text"))
+            .Select(x => x.GetProperty("text").GetString());
+        return (user ? "user" : "assistant", string.Join("\n", parts));
+    }
+    public static bool Valid(FileInfo file, string? root)
+    {
+        if (!file.Exists) return false;
+        for (FileSystemInfo? f = file; f != null; f = f is FileInfo fi ? fi.Directory : ((DirectoryInfo)f).Parent)
+        {
+            if (f.Attributes.HasFlag(FileAttributes.ReparsePoint)) return false;
+            if (f.FullName == root) return true;
+        }
+        return false;
     }
     string? Latest(FileInfo file, List<object>? history)
     {
         try
         {
             file.Refresh();
-            for (FileSystemInfo? f = file; f != null; f = f is FileInfo fi ? fi.Directory : ((DirectoryInfo)f).Parent)
-            {
-                if (f.Attributes.HasFlag(FileAttributes.ReparsePoint)) return null;
-                if (f.FullName == rootPath) break;
-            }
+            if (!Valid(file, rootPath)) return null;
             using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             long offset = Math.Max(0, stream.Length - 262144);
             stream.Position = offset;
@@ -75,25 +104,26 @@ sealed class Follow
                     var kind = row.GetProperty("type").GetString();
                     var payload = row.GetProperty("payload");
                     var type = payload.GetProperty("type").GetString();
-                    string? text;
-                    if (history != null && kind == "event_msg" && type is "agent_message" or "user_message")
+                    if (kind == "event_msg" && ChatEvent(payload, type, file.Name[^42..^6]) is { } chat)
                     {
-                        var value = payload.GetProperty("message").GetString();
-                        if (!string.IsNullOrWhiteSpace(value))
+                        var value = chat.text;
+                        if (string.IsNullOrWhiteSpace(value)) continue;
+                        if (chat.role == "assistant") latest ??= value.Length > 2000 ? value[..2000] + "…" : value;
+                        if (history != null)
                         {
                             int limit = Math.Min(2000, remaining);
                             if (value.Length > limit) value = value[..(limit - 1)] + "…";
-                            history.Add(new { role = type == "user_message" ? "user" : "assistant", text = value });
+                            history.Add(new { chat.role, text = value });
                             remaining -= value.Length;
                             if (history.Count >= 16 || remaining < 2) break;
                         }
                     }
-                    if (kind == "response_item" && type == "message" && payload.GetProperty("role").GetString() == "assistant")
-                        text = string.Join("\n", payload.GetProperty("content").EnumerateArray().Where(x => x.GetProperty("type").GetString() == "output_text").Select(x => x.GetProperty("text").GetString()));
-                    else if (kind == "event_msg" && type == "agent_message") text = payload.GetProperty("message").GetString();
-                    else continue;
-                    if (string.IsNullOrWhiteSpace(text)) continue;
-                    latest ??= text.Length > 2000 ? text[..2000] + "…" : text; if (history == null) return latest;
+                    else if (latest == null && kind == "response_item" && type == "message" && payload.GetProperty("role").GetString() == "assistant")
+                    {
+                        var text = string.Join("\n", payload.GetProperty("content").EnumerateArray().Where(x => x.GetProperty("type").GetString() == "output_text").Select(x => x.GetProperty("text").GetString()));
+                        if (!string.IsNullOrWhiteSpace(text)) latest = text.Length > 2000 ? text[..2000] + "…" : text;
+                    }
+                    if (history == null && latest != null) return latest;
                 }
                 catch (Exception e) when (e is JsonException or InvalidOperationException or KeyNotFoundException) { }
             }

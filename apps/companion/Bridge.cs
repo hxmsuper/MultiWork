@@ -12,6 +12,18 @@ sealed class Bridge : IDisposable
     private LocalHub? hub;
     private LiveThread? native;
     private readonly Follow follow = new();
+    CodexQueue? queue;
+    public bool CanQueue => queue?.Ids.Length > 0;
+    public Task<bool> Enqueue(string session, string text, string id) => queue?.Add(session, text, id) ?? Task.FromResult(false);
+    async Task SelectRecords(string home)
+    {
+        var exe = CodexQueue.Find();
+        follow.Select(home, queue: exe != null);
+        if (exe == null || follow.Requested.Count == 0) return;
+        queue = new CodexQueue(home, exe);
+        await queue.Grant(follow.Requested);
+        if (CanQueue) Console.WriteLine($"已授权 {queue.Ids.Length} 个线程排队接收任务。");
+    }
     public string[] DesktopThreads => OperatingSystem.IsWindows() && native == null ? follow.Ids : [];
     public bool HasReplies => follow.Ids.Length > 0;
     public async Task<object[]> Replies() => native?.Rich == true && Embedded ? await native.Report() : follow.Read();
@@ -27,7 +39,7 @@ sealed class Bridge : IDisposable
     public object State(string? anydesk, bool mesh, string? rustdesk)
     {
         var live = native?.Sessions ?? workers.Where(x => !x.Worker.HasExited).Select(x => x.Session).ToArray();
-        return new { direct = native != null, machineId = machine, attached = live, codex = status == "linked" && live.Length == 0 ? "failed" : status, anydesk, mesh, rustdesk, embedded = Embedded, following = native?.Rich == true ? live : follow.Ids };
+        return new { queued = queue?.Ids ?? [], direct = native != null, machineId = machine, attached = live, codex = status == "linked" && live.Length == 0 ? "failed" : status, anydesk, mesh, rustdesk, embedded = Embedded, following = native?.Rich == true ? live : follow.Ids };
     }
 
     private Process Start(string exe, params string[] arguments)
@@ -114,14 +126,14 @@ sealed class Bridge : IDisposable
             if (!OperatingSystem.IsMacOS())
             {
                 Console.WriteLine("授权浏览器控制后可定位选中会话并操作原窗口。");
-                follow.Select(codex);
+                await SelectRecords(codex);
                 return;
             }
             var socket = Environment.GetEnvironmentVariable("MULTIWORK_CODEX_SOCKET") ?? Path.Combine(codex, "app-server-control", "app-server-control.sock");
             if (!Path.IsPathFullyQualified(socket) || !File.Exists(socket))
             {
                 if (machine == null) status = "noEndpoint";
-                follow.Select(codex); Console.WriteLine("未发现已有共享接口，保留原窗口。已受 HAPI 管理的会话仍可使用。");
+                await SelectRecords(codex); Console.WriteLine("原窗口保持运行。已受 HAPI 管理的会话仍可使用。");
                 return;
             }
             var exe = new[] { Environment.GetEnvironmentVariable("MULTIWORK_HAPI_BIN"), LocalHub.Binary, "/opt/homebrew/bin/hapi", "/usr/local/bin/hapi", Path.Combine(home, ".local/bin/hapi") }

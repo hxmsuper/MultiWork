@@ -28,6 +28,7 @@ export type Snapshot = {
       attached?: string[];
       direct?: boolean;
       embedded?: boolean;
+      queued?: string[];
       following?: string[];
       rustdesk?: string;
       codex?: string;

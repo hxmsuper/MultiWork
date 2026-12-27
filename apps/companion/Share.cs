@@ -88,6 +88,7 @@ sealed class Share : IAsyncDisposable
                             if (!OperatingSystem.IsWindows() || !Guid.TryParseExact(id, "D", out _) || !threads.Contains(id)) { response.StatusCode = 403; return; }
                             if (Environment.GetEnvironmentVariable("MULTIWORK_BROWSER_TEST") != "1")
                                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("codex://threads/" + id) { UseShellExecute = true });
+                            else Console.WriteLine($"TEST focus thread {id}");
                         }
                         else Pointer.Apply(input, displays[mapping[index]]);
                     }

@@ -1,3 +1,4 @@
+import { companionPath } from "./companion-path.ts";
 import { createApp } from "../apps/server/app.ts";
 import { gateway } from "../apps/server/lan.ts";
 import { hapi } from "../packages/connectors/hapi.ts";
@@ -5,7 +6,6 @@ import { chromium } from "playwright-core";
 import {
   readdirSync,
   mkdtempSync,
-  writeFileSync,
   mkdirSync,
   existsSync,
   readFileSync,
@@ -15,7 +15,16 @@ import { join, resolve } from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once, EventEmitter } from "node:events";
 import { createInterface } from "node:readline";
-import { createServer, type ServerResponse } from "node:http";
+import { createServer } from "node:http";
+import {
+  configureModel,
+  until,
+  pending,
+  sawOutput,
+  model,
+  finish,
+  port,
+} from "./native-model.ts";
 import { WebSocket } from "ws";
 import { setTimeout as wait } from "node:timers/promises";
 import { randomUUID, randomBytes } from "node:crypto";
@@ -44,89 +53,6 @@ const work = join(dir, "work"),
     ? join(home, "app-server-control", "app-server-control.sock")
     : join(dir, "engine.sock");
 for (const d of [work, hubHome, home]) mkdirSync(d, { mode: 0o700 });
-async function until(fn: () => unknown, label: string, timeout = 20000) {
-  const t = Date.now();
-  while (!(await fn())) {
-    if (Date.now() - t > timeout) throw Error("Timed out: " + label);
-    await wait(150);
-  }
-}
-let pending: ServerResponse | undefined;
-let sawOutput = false;
-const model = createServer((req, res) => {
-  if (local) {
-    let body = "";
-    req.on("data", (chunk) => (body += chunk.toString()));
-    req.on("end", () => {
-      if (!body.startsWith("{")) return;
-      const messages = JSON.parse(body).input;
-      if (
-        Array.isArray(messages) &&
-        messages.some(
-          (m) =>
-            m.type === "function_call_output" &&
-            typeof m.output === "string" &&
-            m.output.includes("MW_APPROVAL_TEST"),
-        )
-      )
-        sawOutput = true;
-    });
-  }
-  req.resume();
-  if (!req.url?.endsWith("/responses")) {
-    res.writeHead(404).end();
-    return;
-  }
-  pending = res;
-});
-function finish(approval = false) {
-  assert.ok(pending);
-  const id = "resp_" + randomUUID();
-  const events = [
-    { type: "response.created", response: { id } },
-    {
-      type: "response.output_item.done",
-      item: approval
-        ? {
-            type: "function_call",
-            name: "exec_command",
-            call_id: "call_" + randomUUID(),
-            arguments: JSON.stringify({
-              cmd: "echo MW_APPROVAL_TEST",
-              sandbox_permissions: "require_escalated",
-              justification: "MultiWork harmless approval test",
-            }),
-          }
-        : {
-            type: "message",
-            id: "msg_" + randomUUID(),
-            role: "assistant",
-            content: [{ type: "output_text", text: "MW_TEST_PASS" }],
-          },
-    },
-    {
-      type: "response.completed",
-      response: {
-        id,
-        usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
-      },
-    },
-  ];
-  pending.writeHead(200, { "content-type": "text/event-stream" });
-  pending.end(
-    events
-      .map((e) => "event: " + e.type + "\ndata: " + JSON.stringify(e) + "\n\n")
-      .join(""),
-  );
-  pending = undefined;
-}
-async function port(server: ReturnType<typeof createServer>) {
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const a = server.address();
-  assert.ok(a && typeof a === "object");
-  return a.port;
-}
 const placeholder = createServer(),
   hubPort = await port(placeholder);
 await new Promise<void>((r) => placeholder.close(() => r()));
@@ -182,24 +108,7 @@ const browser = await chromium.launch({
 let ws: WebSocket | undefined;
 let cleanup = async () => {};
 try {
-  const serverPort = await port(model);
-  writeFileSync(
-    join(home, "config.toml"),
-    `model="test"
-model_provider="localtest"
-sandbox_mode="read-only"
-approval_policy="on-request"
-check_for_update_on_startup=false
-[model_providers.localtest]
-name="Local test fixture"
-base_url="http://127.0.0.1:${serverPort}/v1"
-wire_api="responses"
-requires_openai_auth=false
-supports_websockets=false
-[analytics]
-enabled=false
-`,
-  );
+  await configureModel(home, local);
   const engine = child(process.env.MW_CODEX_EXE || "codex", [
     "app-server",
     "--listen",
@@ -342,14 +251,7 @@ enabled=false
     env.HAPI_HOME = join(dir, "clean");
     env.MULTIWORK_HAPI_BIN = "";
   }
-  const agent = child(
-    resolve(
-      windows
-        ? "artifacts/win-x64/MultiWork.exe"
-        : "artifacts/osx-arm64/MultiWork",
-    ),
-    [],
-  );
+  const agent = child(companionPath, []);
   let output = "";
   agent.stdout.on("data", (chunk) => {
     output += chunk.toString();

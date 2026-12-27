@@ -395,3 +395,63 @@ test("审批限当前设备和已授权线程，动作受原请求约束，作�
     await app.close();
   }
 });
+
+test("排队发送需设备和线程同时授权，不能审批，撤权后不再交付", async () => {
+  const { app, admin, create, source } = await fixture();
+  try {
+    const device = await create("Windows"),
+      other = await create("Windows");
+    const session = randomUUID();
+    const path = "peers/" + device.id + "/message";
+    const input = { session, text: "next", queue: true };
+    const beat = (queued: string[], following: string[], ack?: object) =>
+      source(
+        device.token,
+        {
+          recent: null,
+          capabilities: { queued, following, embedded: false },
+          ack,
+        },
+        "heartbeat",
+      );
+    await beat([session], []);
+    assert.equal((await admin(path, input)).statusCode, 403);
+    await beat([], [session]);
+    assert.equal((await admin(path, input)).statusCode, 403);
+    await beat([session], [session]);
+    assert.equal(
+      (await admin("peers/" + other.id + "/message", input)).statusCode,
+      403,
+    );
+    assert.equal((await admin(path, { session, text: "now" })).statusCode, 403);
+    assert.equal(
+      (await admin(path, { session, ticket: randomUUID(), decision: "accept" }))
+        .statusCode,
+      403,
+    );
+    assert.equal(
+      (
+        await admin(path, {
+          ...input,
+          ticket: randomUUID(),
+          decision: "accept",
+        })
+      ).statusCode,
+      400,
+    );
+    const revoked = Promise.resolve(admin(path, input));
+    await new Promise((r) => setImmediate(r));
+    assert.equal((await beat([], [session])).statusCode, 204);
+    assert.equal((await revoked).statusCode, 410);
+    await beat([session], [session]);
+    const pending = Promise.resolve(admin(path, input));
+    await new Promise((r) => setImmediate(r));
+    const { id, ...task } = (await beat([session], [session])).json();
+    assert.deepEqual(task, input);
+    assert.equal((await beat([session], [session])).statusCode, 204);
+    await beat([session], [session], { id, accepted: true });
+    assert.equal((await pending).statusCode, 204);
+  } finally {
+    await app.close();
+  }
+});

@@ -2,10 +2,16 @@ import { useEffect, useRef, useState } from "react";
 export function Desktop({
   peer,
   threads = [],
+  review,
 }: {
   peer: string;
   threads?: string[];
+  review?: string;
 }) {
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (review) panel.current?.scrollIntoView({ block: "start" });
+  }, [review]);
   const [screen, display] = useState(0),
     [count, total] = useState(1);
   const start = useRef<{
@@ -122,7 +128,7 @@ export function Desktop({
     };
   }, [peer]);
   return (
-    <section className="screen">
+    <section ref={panel} className="screen">
       <div className="bar">
         <b>{status}</b>
         <button
@@ -133,6 +139,21 @@ export function Desktop({
           结束查看
         </button>
       </div>
+      {review && (
+        <p>
+          核对会话 · {review.slice(-8)}。
+          {control
+            ? "请在画面中确认项目、命令和权限，再点击原窗口中的批准或拒绝。"
+            : "请在原机共享页核对显示器并允许控制。打开画面不会批准请求。"}
+        </p>
+      )}
+      {review && frame && control && threads.includes(review) && (
+        <button
+          onClick={() => void send.current({ kind: "thread", id: review })}
+        >
+          定位 Codex · {review.slice(-8)}
+        </button>
+      )}
       {frame && count > 1 && (
         <div className="actions">
           {Array.from({ length: count }, (_, i) => (
@@ -255,14 +276,15 @@ export function Desktop({
               </option>
             ))}
           </select>
-          {threads.map((id) => (
-            <button
-              key={id}
-              onClick={() => void send.current({ kind: "thread", id })}
-            >
-              定位 Codex · {id.slice(-8)}
-            </button>
-          ))}
+          {!review &&
+            threads.map((id) => (
+              <button
+                key={id}
+                onClick={() => void send.current({ kind: "thread", id })}
+              >
+                定位 Codex · {id.slice(-8)}
+              </button>
+            ))}
           <span role="status">{note}</span>
         </div>
       )}

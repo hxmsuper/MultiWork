@@ -1,3 +1,9 @@
+# 0.9.0-alpha.1 验收
+
+新增仅 stdio 会话与浏览器远控审批的两种时序测试。步骤和验证边界见 [stdio 接入验证](STDIO.md)。Windows 测试使用原生 Codex app-server、独立 CODEX_HOME 和 Edge。自动化验证排队和原进程连续性，屏幕与系统输入由测试程序模拟。真实桌面安装路径和系统权限需另行验证。
+
+运行 `npm run build`、`npm test`、`npm run test:browser`、`node --import tsx tests/companion.ts` 和下文的共享套接字、WebSocket、外部及内置 HAPI 流程。核对下载包的 SHA256SUMS、ZIP 内容及 PKG 解包后可执行文件。
+
 # 0.8.0-alpha.1 验收
 
 新增审批票据过期、跨线程和动作范围检查。测试命令沿用下文，另执行 dotnet build tests/socket-owner -c Release 和 MW_LOCAL=1 MW_OWNER=1 node --import tsx tests/flow.ts。Mac 需设置 MULTIWORK_HAPI_BIN，Windows CI 自动使用隔离的 Codex CLI。

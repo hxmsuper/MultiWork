@@ -31,6 +31,7 @@ const capabilities = z.object({
     .transform((x) => x ?? undefined),
   direct: z.boolean().optional(),
   embedded: z.boolean().optional(),
+  queued: z.array(z.string().uuid()).max(8).optional(),
   following: z.array(z.string().uuid()).max(8).optional(),
   attached: z.array(z.string().uuid()).max(8).optional(),
   codex: z
@@ -79,13 +80,17 @@ export function pairing(
     string,
     { seen: number } & z.infer<typeof activity>
   >();
-  const thread = threads(app, (peer, session) => {
+  const thread = threads(app, (peer, session, queue) => {
     const beat = heartbeats.get(peer);
     return (
       !!beat &&
       Date.now() - beat.seen < 20000 &&
-      !!beat.capabilities?.embedded &&
-      !!beat.capabilities.attached?.includes(session)
+      (queue
+        ? !beat.capabilities?.embedded &&
+          !!beat.capabilities?.queued?.includes(session) &&
+          !!beat.capabilities?.following?.includes(session)
+        : !!beat.capabilities?.embedded &&
+          !!beat.capabilities.attached?.includes(session))
     );
   });
   let invite: { hash: string; expires: number } | undefined;

@@ -19,9 +19,9 @@ export function Pair({
   const [lan, info] = useState<{ addresses: string[]; active?: string }>({
     addresses: [],
   });
-  const [view, watch] = useState<string>();
+  const [view, watch] = useState<{ peer: string; thread?: string }>();
   useEffect(() => {
-    if (view && !peers.some((p) => p.id === view && p.sharing))
+    if (view && !peers.some((p) => p.id === view.peer && p.sharing))
       watch(undefined);
   }, [peers, view]);
   async function refresh() {
@@ -186,8 +186,9 @@ export function Pair({
                       : ((
                           {
                             notLoaded: "当前没有可附加的线程",
-                            noEndpoint:
-                              "原窗口未开放共享接口，可通过远程桌面操作",
+                            noEndpoint: cap.queued?.length
+                              ? "可排队发送，审批可通过浏览器远控处理"
+                              : "原窗口未开放共享接口，可通过远程桌面操作",
                             notConfigured:
                               "本机未配置 HAPI，可通过远程桌面操作",
                             failed: "附加未完成，原窗口保持运行",
@@ -206,6 +207,12 @@ export function Pair({
                       key={id}
                       peer={p.id}
                       id={id}
+                      openApproval={
+                        !cap.embedded && p.sharing
+                          ? () => watch({ peer: p.id, thread: id })
+                          : undefined
+                      }
+                      queue={!cap.embedded && cap.queued?.includes(id)}
                       direct={cap.direct}
                       write={!!cap.embedded && !!cap.attached?.includes(id)}
                     />
@@ -232,9 +239,11 @@ export function Pair({
                   )}
                   {p.sharing && (
                     <button
-                      onClick={() => watch(view === p.id ? undefined : p.id)}
+                      onClick={() =>
+                        watch(view?.peer === p.id ? undefined : { peer: p.id })
+                      }
                     >
-                      {view === p.id ? "关闭画面" : "查看共享屏幕"}
+                      {view?.peer === p.id ? "关闭画面" : "查看共享屏幕"}
                     </button>
                   )}
                   {cap.anydesk && (
@@ -293,9 +302,14 @@ export function Pair({
                 )}
               </>
             )}
-            {view === p.id && p.sharing && (
+            {view?.peer === p.id && p.sharing && (
               <Desktop
                 peer={p.id}
+                review={
+                  view.thread && cap?.following?.includes(view.thread)
+                    ? view.thread
+                    : undefined
+                }
                 threads={
                   p.os === "Windows" && !cap?.embedded
                     ? cap?.following

@@ -16,11 +16,15 @@ export function Thread({
   peer,
   id,
   direct,
+  queue,
+  openApproval,
   write,
 }: {
   peer: string;
   id: string;
   direct?: boolean;
+  queue?: boolean;
+  openApproval?: () => void;
   write: boolean;
 }) {
   const [detail, set] = useState<Detail>();
@@ -83,11 +87,13 @@ export function Thread({
   return (
     <details className="thread">
       <summary>
-        {write
-          ? direct
-            ? "Codex 原线程 · 空闲时发送任务"
-            : "内置 HAPI · 发送任务"
-          : "只读跟踪 · 最近记录"}{" "}
+        {queue
+          ? "Codex 原线程 · 排队发送"
+          : write
+            ? direct
+              ? "Codex 原线程 · 空闲时发送任务"
+              : "内置 HAPI · 发送任务"
+            : "只读跟踪 · 最近记录"}{" "}
         · {id.slice(-8)}
       </summary>
       {detail?.history?.length ? (
@@ -133,14 +139,35 @@ export function Thread({
             </button>
           </fieldset>
         ))}
-      {write && (
+      {!write &&
+        (openApproval ? (
+          <button type="button" onClick={openApproval}>
+            远控处理审批
+          </button>
+        ) : (
+          <p>
+            如需远控审批，请在原机连接助手第 ③
+            步共享整个屏幕，再从这里打开画面。
+          </p>
+        ))}
+      {queue && (
+        <p>
+          运行中的任务会先完成。已加载的空闲线程通常每 10
+          秒检查队列。断开连接不会取消已排队任务。审批仍在原窗口。
+        </p>
+      )}
+      {(write || queue) && (
         <form
           onSubmit={async (e) => {
             e.preventDefault();
             if (
               !text.trim() ||
               busy ||
-              !confirm("将任务发送给该电脑上的原始 Codex 线程？")
+              !confirm(
+                queue
+                  ? "将任务加入原线程队列？可能稍后执行并修改文件，断开连接不会取消。"
+                  : "将任务发送给该电脑上的原始 Codex 线程？",
+              )
             )
               return;
             wait(true);
@@ -149,15 +176,21 @@ export function Thread({
               const r = await fetch(path + "/message", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ session: id, text }),
+                body: JSON.stringify({
+                  session: id,
+                  text,
+                  queue: queue || undefined,
+                }),
                 signal: AbortSignal.timeout(21000),
               });
               if (!r.ok) throw Error();
               change("");
               show(
-                direct
-                  ? "Codex 已接收。未同步的审批仍需在原窗口处理。"
-                  : "HAPI 已接收，请在原窗口处理审批。",
+                queue
+                  ? "Codex 已确认入队，尚未确认执行。"
+                  : direct
+                    ? "Codex 已接收。未同步的审批仍需在原窗口处理。"
+                    : "HAPI 已接收，请在原窗口处理审批。",
               );
             } catch {
               show("未确认送达，请先检查原窗口，避免重复执行。");
@@ -181,7 +214,7 @@ export function Thread({
               (!!detail?.activity && detail.activity !== "idle")
             }
           >
-            发送至原线程
+            {queue ? "加入原线程队列" : "发送至原线程"}
           </button>
           <p role="status">{status}</p>
         </form>

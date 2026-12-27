@@ -110,11 +110,16 @@ try
         }
         result.EnsureSuccessStatusCode();
         ack = null;
-        if (result.StatusCode == HttpStatusCode.OK && bridge.Embedded)
+        if (result.StatusCode == HttpStatusCode.OK && (bridge.Embedded || bridge.CanQueue))
         {
             var msg = await result.Content.ReadFromJsonAsync<JsonElement>();
             string id = msg.GetProperty("id").GetString()!;
-            bool accepted = msg.TryGetProperty("ticket", out var ticket) ? await bridge.Decide(msg.GetProperty("session").GetString()!, ticket.GetString()!, msg.GetProperty("decision").GetString()!) : await bridge.Send(msg.GetProperty("session").GetString()!, msg.GetProperty("text").GetString()!, id);
+            var session = msg.GetProperty("session").GetString()!;
+            bool accepted = msg.TryGetProperty("ticket", out var ticket)
+                ? await bridge.Decide(session, ticket.GetString()!, msg.GetProperty("decision").GetString()!)
+                : msg.TryGetProperty("queue", out var queue) && queue.ValueKind == JsonValueKind.True
+                    ? await bridge.Enqueue(session, msg.GetProperty("text").GetString()!, id)
+                    : await bridge.Send(session, msg.GetProperty("text").GetString()!, id);
             ack = new { id, accepted };
         }
         return true;
@@ -137,7 +142,7 @@ try
             var choice = Console.ReadLine()?.Trim().ToLowerInvariant();
             if (choice is "y" or "p") await bridge.Connect(choice == "p");
         }
-        else if (Accept("① 接入 Codex？自动使用已有或内置 HAPI，独立窗口可选只读跟踪。")) await bridge.Connect();
+        else if (Accept("① 接入 Codex？自动使用已有或内置 HAPI，独立窗口可授权跟踪或排队发送。")) await bridge.Connect();
         if (!await Beat()) return;
         Console.Write("② 远程桌面：y 启动随包 RustDesk 并共享数字 ID（使用第三方网络，每次请在原机核准键鼠权限，退出助手不会关闭 RustDesk），a 使用已有 MeshCentral / AnyDesk，回车跳过：");
         var desktop = Console.ReadLine()?.Trim().ToLowerInvariant();
@@ -154,7 +159,7 @@ try
             anydesk = await RemoteId.Select();
         }
         if (!await Beat()) return;
-        if (Accept("③ 打开本机浏览器选择共享窗口？默认只读，共享整个屏幕后可另行授权控制。"))
+        if (Accept("③ 通过浏览器共享屏幕？远控处理 Codex 审批需选择整个屏幕，工作台打开画面后在本机另行允许控制。"))
         {
             try { await screen.Open(client, config.Origin, bridge.DesktopThreads); }
             catch { Console.WriteLine("无法启动本机浏览器共享。其他连接不受影响。"); }
