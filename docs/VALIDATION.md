@@ -1,3 +1,9 @@
+# 0.7.0-alpha.1 验收
+
+- 原有 13 项测试加上多屏切换、旧帧与未选线程拒绝测试，共 14 项。tests/companion.ts 用模拟记录检查无 WebSocket 时的授权、线程限制和撤销。不会触发操作系统协议处理程序。
+- 三种 flow.ts 模式使用两路不同宽度的合成画面。验证切换至第二屏后拖动、滚轮和组合键的消息投递。Mac 生成 CoreGraphics 事件但不向桌面派发，Windows 使用模拟输入接收器。
+- [实体设备验收](HARDWARE-0.7.md)单独记录。Windows 原生 app-server 测试不代表已验证桌面深层链接或真实键鼠。
+
 # 0.6.0-alpha.1 验收
 
 - 运行 npm run build、npm test、npm run test:browser 和 tests/companion.ts。桌面测试覆盖缺少授权、其他查看者、错误坐标、控制字符、过期帧、队列去重和撤销。

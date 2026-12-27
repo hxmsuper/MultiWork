@@ -93,6 +93,16 @@ export function pairing(
     app,
     (token) => records.find((r) => r.hash === digest(token ?? ""))?.id,
     publish,
+    (peer, id) => {
+      const beat = heartbeats.get(peer);
+      return (
+        records.some((x) => x.id === peer && x.os === "Windows") &&
+        !!beat &&
+        Date.now() - beat.seen < 20000 &&
+        !beat.capabilities?.embedded &&
+        !!beat.capabilities?.following?.includes(id)
+      );
+    },
   );
   function publish() {
     update({

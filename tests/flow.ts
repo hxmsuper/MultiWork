@@ -393,7 +393,7 @@ enabled=false
   await sender.addInitScript(`(()=>{
  Object.defineProperty(navigator.mediaDevices,'getDisplayMedia',{value:async()=>{
  const canvas=document.createElement('canvas')
- canvas.width=320;canvas.height=180
+ canvas.width=document.querySelectorAll("video").length?400:320;canvas.height=180
  const ctx=canvas.getContext('2d')
  setInterval(()=>{ctx.fillStyle='#2574ef';ctx.fillRect(0,0,320,180);ctx.fillStyle='#fff';ctx.fillText(String(Date.now()),10,30)},100)
  const stream=canvas.captureStream(10);
@@ -412,6 +412,9 @@ enabled=false
     { timeout: 15000 },
   );
   sender.on("dialog", (d) => void d.accept());
+  await sender.getByText("添加屏幕").click();
+  await sender.getByLabel("画面 1 对应显示器").selectOption("0");
+  await sender.getByLabel("画面 2 对应显示器").selectOption("1");
   await sender.getByText("允许控制 10 分钟").click();
   await admin.getByText(/已授权控制/).waitFor();
   await admin.locator(".screen img").tap();
@@ -419,6 +422,24 @@ enabled=false
   await admin.getByLabel("远程文字").fill("触控测试");
   await admin.getByText("输入文字", { exact: true }).click();
   await waitFor("TEST input text");
+  await admin.getByRole("button", { name: "画面 2" }).click();
+  await admin.waitForFunction(
+    () =>
+      document.querySelector<HTMLImageElement>(".screen img")?.naturalWidth ===
+      400,
+  );
+  await admin.getByText(/已授权控制/).waitFor();
+  const box = (await admin.locator(".screen img").boundingBox())!;
+  await admin.mouse.move(box.x + 10, box.y + 10);
+  await admin.mouse.down();
+  await admin.mouse.move(box.x + 100, box.y + 65);
+  await admin.mouse.up();
+  await waitFor("TEST input drag display 2");
+  await admin.getByText("下滚", { exact: true }).click();
+  await waitFor("TEST input wheel display 2");
+  await admin.getByLabel("快捷键").selectOption("copy");
+  await waitFor("TEST input shortcut copy");
+  console.log("PASS multi-screen drag, wheel, shortcut");
   await sender.getByText("撤销控制", { exact: true }).click();
   await admin.getByLabel("远程文字").waitFor({ state: "detached" });
   console.log(

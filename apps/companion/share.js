@@ -3,22 +3,29 @@ history.replaceState(null, "", "/");
 const start = document.querySelector("#start"),
   stop = document.querySelector("#stop"),
   statusLabel = document.querySelector("#status"),
-  preview = document.querySelector("video");
+  add = document.querySelector("#add"),
+  sources = document.querySelector("#sources");
 let active;
 const allow = document.querySelector("#grant"),
   deny = document.querySelector("#deny");
 function monitor(session) {
-  const track = session?.stream.getVideoTracks()[0];
   return (
-    !!track &&
-    track.readyState === "live" &&
-    !track.muted &&
-    track.getSettings().displaySurface === "monitor"
+    !!session &&
+    session.items.every(({ stream }) => {
+      const track = stream.getVideoTracks()[0];
+      return (
+        !!track &&
+        track.readyState === "live" &&
+        !track.muted &&
+        track.getSettings().displaySurface === "monitor"
+      );
+    })
   );
 }
 function revoke() {
   if (!active?.ticket) return;
   active.ticket = undefined;
+  active.items.forEach((i) => (i.select.disabled = false));
   clearTimeout(active.limit);
   deny.disabled = true;
   void signal("deny", active.id).catch(() => {});
@@ -29,27 +36,48 @@ allow.onclick = async () => {
   const s = active;
   if (
     !s ||
+    s.adding ||
     !monitor(s) ||
     s.ticket ||
-    !confirm("允许当前查看者在整台电脑点击和输入文字，最长 10 分钟？")
+    !confirm(
+      "核对各画面对应的显示器后，允许当前查看者控制电脑及定位已选择的 Codex 会话，最长 10 分钟？",
+    )
   )
     return;
   allow.disabled = true;
   try {
-    const { ticket } = await signal("allow", s.id);
+    const mapping = s.items.map((i) => Number(i.select.value));
+    if (mapping.includes(-1) || new Set(mapping).size !== mapping.length)
+      throw Error();
+    const { ticket } = await signal("allow", s.id, undefined, undefined, {
+      mapping,
+      layout: s.layout,
+    });
     if (active !== s) return;
     s.ticket = ticket;
+    s.items.forEach((i) => (i.select.disabled = true));
     s.limit = setTimeout(revoke, 600000);
     deny.disabled = false;
   } catch {
-    alert("仅支持单显示器，请检查系统辅助功能权限。");
+    alert(
+      "请核对每个画面对应的显示器，确认没有重复，并检查系统辅助功能权限。显示布局变化后请重新共享。",
+    );
   }
 };
-async function signal(action, id, frame, event) {
+async function signal(action, id, frame, event, extra = {}) {
   const r = await fetch("/signal", {
     method: "POST",
     headers: { "X-Local-Share": nonce, "Content-Type": "application/json" },
-    body: JSON.stringify({ action, id, frame, event, grant: active?.ticket }),
+    body: JSON.stringify({
+      action,
+      id,
+      frame,
+      event,
+      grant: active?.ticket,
+      screen: active?.screen,
+      count: active?.items.length,
+      ...extra,
+    }),
     keepalive: action === "stop",
     signal: AbortSignal.timeout(6500),
   });
@@ -62,11 +90,12 @@ function end(message) {
   allow.disabled = true;
   active = null;
   if (session) {
-    session.stream.getTracks().forEach((t) => t.stop());
+    session.items.forEach((i) => i.stream.getTracks().forEach((t) => t.stop()));
     session.canvas.width = 0;
     void signal("stop", session.id).catch(() => {});
   }
-  preview.srcObject = null;
+  add.disabled = true;
+  sources.replaceChildren();
   start.disabled = false;
   stop.disabled = true;
   statusLabel.textContent = message;
@@ -74,9 +103,10 @@ function end(message) {
 stop.onclick = () => end("共享已停止");
 window.addEventListener("pagehide", stop.onclick);
 function jpeg(session) {
+  const { stream, preview } = session.items[session.screen];
   const canvas = session.canvas;
   const { videoWidth: w, videoHeight: h } = preview;
-  if (!w || !h || session.stream.getVideoTracks()[0].muted) return;
+  if (!w || !h || stream.getVideoTracks()[0].muted) return;
   let scale = Math.min(1, 1600 / w, 1000 / h);
   for (let i = 0; i < 4; i++) {
     canvas.width = Math.round(w * scale);
@@ -90,29 +120,98 @@ function jpeg(session) {
   }
   throw Error("Image too large");
 }
+async function capture(s) {
+  const stream = await navigator.mediaDevices.getDisplayMedia({
+    video: true,
+    audio: false,
+    surfaceSwitching: "exclude",
+  });
+  try {
+    if (active !== s || s.ticket) throw Error();
+    if (!s.layout)
+      s.layout = await signal("layout", s.id, undefined, undefined, {
+        count: 1,
+      });
+    if (active !== s) throw Error();
+    const preview = document.createElement("video");
+    preview.muted = true;
+    preview.autoplay = true;
+    preview.playsInline = true;
+    preview.srcObject = stream;
+    const select = document.createElement("select");
+    select.setAttribute(
+      "aria-label",
+      "画面 " + (s.items.length + 1) + " 对应显示器",
+    );
+    if (s.layout.length !== 1)
+      select.add(new Option("选择对应的物理显示器", "-1"));
+    s.layout.forEach((d, i) =>
+      select.add(
+        new Option(
+          "显示器 " +
+            (i + 1) +
+            " · " +
+            d.width +
+            "×" +
+            d.height +
+            " (" +
+            d.x +
+            ", " +
+            d.y +
+            ")",
+          String(i),
+        ),
+      ),
+    );
+    const label = document.createElement("p");
+    label.textContent =
+      "画面 " + (s.items.length + 1) + " · " + stream.getVideoTracks()[0].label;
+    sources.append(label, select, preview);
+    s.items.push({ stream, preview, select });
+    stream.getVideoTracks()[0].onended = () => {
+      if (active === s) end("共享已停止");
+    };
+  } catch (err) {
+    stream.getTracks().forEach((t) => t.stop());
+    throw err;
+  }
+}
+add.onclick = async () => {
+  const s = active;
+  if (!s || s.ticket || s.items.length >= 8) return;
+  add.disabled = true;
+  s.adding = true;
+  try {
+    await capture(s);
+  } catch {
+  } finally {
+    s.adding = false;
+  }
+};
 start.onclick = async () => {
   start.disabled = true;
-  let session;
+  const session = (active = {
+    items: [],
+    screen: 0,
+    id: crypto.randomUUID(),
+    canvas: document.createElement("canvas"),
+  });
   try {
-    const stream = await navigator.mediaDevices.getDisplayMedia({
-      video: true,
-      audio: false,
-    });
-    session = active = {
-      stream,
-      id: crypto.randomUUID(),
-      canvas: document.createElement("canvas"),
-    };
-    stream.getVideoTracks()[0].onended = () => {
-      if (active === session) end("共享已停止");
-    };
-    preview.srcObject = stream;
+    await capture(session);
     stop.disabled = false;
     statusLabel.textContent = "正在连接工作台…";
     let state = await signal("start", session.id);
     while (active === session) {
       if (session.ticket && !monitor(session)) revoke();
-      allow.disabled = !state.viewing || !monitor(session) || !!session.ticket;
+      if (state.target !== undefined && session.items[state.target])
+        session.screen = state.target;
+      add.disabled =
+        session.adding || !!session.ticket || session.items.length >= 8;
+      allow.disabled =
+        session.adding ||
+        !state.viewing ||
+        !monitor(session) ||
+        !!session.ticket;
       statusLabel.textContent = session.ticket
         ? "正在允许远程控制 · 随时可撤销"
         : state.viewing

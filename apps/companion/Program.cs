@@ -9,6 +9,10 @@ Console.OutputEncoding = Encoding.UTF8;
 Console.WriteLine("MultiWork · 设备连接助手");
 var folder = Environment.GetEnvironmentVariable("MULTIWORK_DEVICE_HOME") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MultiWork");
 var file = Path.Combine(folder, "device.json");
+if (args.Contains("--check-displays"))
+{
+    Console.WriteLine($"Displays: {Pointer.Layout().Length}, input permission: {Pointer.Ready()}"); return;
+}
 if (args.Contains("--check-hub"))
 {
     using var check = new LocalHub();
@@ -126,7 +130,13 @@ try
     }
     if (!once)
     {
-        if (Accept("① 接入 Codex？自动使用已有或内置 HAPI，独立窗口可选只读跟踪。")) await bridge.Connect();
+        if (OperatingSystem.IsWindows())
+        {
+            Console.Write("① 接入 Codex：y 选择已有记录并通过授权桌面定位，p 使用已开放的本机 WebSocket，回车跳过：");
+            var choice = Console.ReadLine()?.Trim().ToLowerInvariant();
+            if (choice is "y" or "p") await bridge.Connect(choice == "p");
+        }
+        else if (Accept("① 接入 Codex？自动使用已有或内置 HAPI，独立窗口可选只读跟踪。")) await bridge.Connect();
         if (!await Beat()) return;
         Console.Write("② 远程桌面：y 启动随包 RustDesk 并共享数字 ID（使用第三方网络，每次请在原机核准键鼠权限，退出助手不会关闭 RustDesk），a 使用已有 MeshCentral / AnyDesk，回车跳过：");
         var desktop = Console.ReadLine()?.Trim().ToLowerInvariant();
@@ -143,9 +153,9 @@ try
             anydesk = await RemoteId.Select();
         }
         if (!await Beat()) return;
-        if (Accept("③ 打开本机浏览器选择共享窗口？默认只读，共享整个单屏后可另行授权控制。"))
+        if (Accept("③ 打开本机浏览器选择共享窗口？默认只读，共享整个屏幕后可另行授权控制。"))
         {
-            try { await screen.Open(client, config.Origin); }
+            try { await screen.Open(client, config.Origin, bridge.DesktopThreads); }
             catch { Console.WriteLine("无法启动本机浏览器共享。其他连接不受影响。"); }
         }
         while (!exit.IsCancellationRequested)

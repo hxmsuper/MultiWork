@@ -293,7 +293,16 @@ export function Pair({
                 )}
               </>
             )}
-            {view === p.id && p.sharing && <Desktop peer={p.id} />}
+            {view === p.id && p.sharing && (
+              <Desktop
+                peer={p.id}
+                threads={
+                  p.os === "Windows" && !cap?.embedded
+                    ? cap?.following
+                    : undefined
+                }
+              />
+            )}
           </div>
         );
       })}

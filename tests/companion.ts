@@ -91,11 +91,11 @@ try {
   );
   const returning = launch([]);
   const done = once(returning, "close");
-  returning.stdin.end(
-    process.platform === "win32"
-      ? "n\ny\n\n1\na\ny\n123456789\nn\n"
-      : "n\ny\n1\na\ny\n123456789\nn\n",
-  );
+  let output = "";
+  returning.stdout.on("data", (chunk) => {
+    output += chunk.toString();
+  });
+  returning.stdin.end("n\ny\n1\na\ny\n123456789\ny\n");
   try {
     const timeout = Date.now() + 15000;
     while (true) {
@@ -143,6 +143,44 @@ try {
       );
       await new Promise((resolve) => setTimeout(resolve, 150));
     }
+    const local = output.match(/http:\/\/127\.0\.0\.1:\d+\/#[A-F0-9]+/)?.[0];
+    assert.ok(local);
+    const page = new URL(local);
+    const signal = (data: object) =>
+      fetch(page.origin + "/signal", {
+        method: "POST",
+        headers: {
+          origin: page.origin,
+          "X-Local-Share": page.hash.slice(1),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(data),
+      });
+    const layout = await (await signal({ action: "layout" })).json();
+    const grant = (
+      await (await signal({ action: "allow", layout, mapping: [0] })).json()
+    ).ticket;
+    assert.ok(grant);
+    const focus = (id: string) =>
+      signal({
+        action: "input",
+        screen: 0,
+        grant,
+        event: { kind: "thread", id },
+      });
+    assert.equal(
+      (await focus("00000000-0000-4000-8000-000000000001")).status,
+      403,
+    );
+    assert.equal(
+      (await focus(thread)).status,
+      process.platform === "win32" ? 200 : 403,
+    );
+    await signal({ action: "deny" });
+    assert.equal((await focus(thread)).status, 403);
+    console.log(
+      "PASS non-WebSocket desktop thread selection and local consent (no OS launch)",
+    );
     const revoke = await fetch(
       origin + "/api/v1/peers/" + snap.peers[0].id + "/revoke",
       { method: "POST", headers: { cookie, origin } },

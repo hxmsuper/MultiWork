@@ -12,6 +12,7 @@ sealed class Bridge : IDisposable
     private LocalHub? hub;
     private LiveThread? native;
     private readonly Follow follow = new();
+    public string[] DesktopThreads => OperatingSystem.IsWindows() && native == null ? follow.Ids : [];
     public bool HasReplies => follow.Ids.Length > 0;
     public object[] Replies() => follow.Read();
     public bool Embedded => native?.Sessions.Length > 0 || hub != null && workers.Any(x => !x.Worker.HasExited);
@@ -50,7 +51,7 @@ sealed class Bridge : IDisposable
         item.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String &&
         Guid.TryParseExact(value.GetString(), "D", out var id) ? id.ToString() : null;
 
-    public async Task Connect()
+    public async Task Connect(bool manualPort = false)
     {
         status = "notConfigured";
         var path = Environment.GetEnvironmentVariable("HAPI_HOME") ?? Path.Combine(home, ".hapi");
@@ -73,9 +74,9 @@ sealed class Bridge : IDisposable
             }
             status = machine == null ? "noEndpoint" : "hub";
             var portText = Environment.GetEnvironmentVariable("MULTIWORK_CODEX_WS_PORT");
-            if (OperatingSystem.IsWindows() && embedded && string.IsNullOrEmpty(portText))
+            if (manualPort && embedded && string.IsNullOrEmpty(portText))
             {
-                Console.Write("已有本机 Codex WebSocket？仅输入可信 app-server 的 127.0.0.1 端口，普通窗口回车选择只读跟踪：");
+                Console.Write("已有本机 Codex WebSocket？仅输入可信 app-server 的 127.0.0.1 端口，普通窗口直接回车，选中记录后可通过授权桌面定位原会话：");
                 portText = Console.ReadLine();
             }
             if (embedded && !string.IsNullOrWhiteSpace(portText))
@@ -97,7 +98,7 @@ sealed class Bridge : IDisposable
             }
             if (!OperatingSystem.IsMacOS())
             {
-                Console.WriteLine("独立窗口可选择只读跟踪，或通过 RustDesk 操作原窗口。");
+                Console.WriteLine("授权浏览器控制后可定位选中会话并操作原窗口。");
                 follow.Select(codex);
                 return;
             }

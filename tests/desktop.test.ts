@@ -32,13 +32,13 @@ async function fixture() {
       headers: { ...headers, cookie },
       payload,
     });
-  const create = async () => {
+  const create = async (os = "macOS") => {
     const code = (await admin("pairing")).json().code.split("#")[1];
     return (
       await app.inject({
         method: "POST",
         url: "/agent/enroll",
-        payload: { name: "Device", os: "macOS", code },
+        payload: { name: "Device", os, code },
       })
     ).json() as { id: string; token: string };
   };
@@ -271,6 +271,59 @@ test("浏览器输入需要本机授权，绑定当前查看者及新鲜画面�
     assert.equal((await input(1)).statusCode, 409);
     await admin(path, { action: "stop", viewer, revision: 6 });
     assert.equal((await input(6)).statusCode, 410);
+  } finally {
+    await app.close();
+  }
+});
+test("多屏切换清除旧输入，限制快捷键和 Windows 原会话定位", async () => {
+  const { app, admin, create, source } = await fixture();
+  try {
+    const p = await create("Windows"),
+      path = "desktop/" + p.id,
+      id = randomUUID(),
+      viewer = randomUUID(),
+      grant = randomUUID(),
+      thread = randomUUID(),
+      frame = "/9j/dGVzdA==";
+    const update = (screen: number) =>
+      source(p.token, { action: "update", id, grant, frame, screen, count: 2 });
+    const input = (screen: number, revision: number, event: object) =>
+      admin(path, { action: "input", screen, viewer, revision, event });
+    const change = (screen: number) =>
+      admin(path, { action: "switch", viewer, revision: 1, screen });
+    const drag = { kind: "drag", x: 0, y: 0, toX: 1, toY: 1 };
+    await source(p.token, { action: "start", id });
+    await admin(path, { viewer, revision: 0, action: "read" });
+    await update(0);
+    assert.equal((await input(0, 1, drag)).statusCode, 200);
+    assert.equal((await change(2)).statusCode, 409);
+    assert.equal((await change(1)).statusCode, 200);
+    assert.equal((await input(0, 1, drag)).statusCode, 409);
+    assert.equal((await update(0)).json().target, 1);
+    assert.equal((await update(1)).json().event, undefined);
+    assert.equal((await input(1, 1, drag)).statusCode, 409);
+    assert.equal((await input(0, 2, drag)).statusCode, 409);
+    assert.equal(
+      (await input(1, 2, { kind: "shortcut", key: "unsafe" })).statusCode,
+      400,
+    );
+    assert.equal(
+      (await input(1, 2, { kind: "wheel", x: 0, y: 0, steps: 999 })).statusCode,
+      400,
+    );
+    const focus = { kind: "thread", id: thread };
+    assert.equal((await input(1, 2, focus)).statusCode, 403);
+    await source(
+      p.token,
+      { recent: null, capabilities: { following: [thread] } },
+      "heartbeat",
+    );
+    assert.equal(
+      (await input(1, 2, { ...focus, id: randomUUID() })).statusCode,
+      403,
+    );
+    assert.equal((await input(1, 2, focus)).statusCode, 200);
+    assert.deepEqual((await update(1)).json().event, focus);
   } finally {
     await app.close();
   }
