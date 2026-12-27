@@ -20,7 +20,7 @@ MultiWork 是一个开源、可自托管的项目。控制端和执行端是两�
 
 ## 接入真实 Codex 会话
 
-0.7.0-alpha.1 预览版新增 Windows 桌面会话定位和浏览器多屏操作，仍待真机验收。支持 HAPI 会话汇总、待办、搜索、多屏独立窗口、私网 HTTPS，以及可选 MeshCentral 清单与远程桌面跳转。管理电脑准备 Node.js 22 和 npm。外部 HAPI Hub 可选。
+0.8.0-alpha.1 预览版会优先检测 Windows 上已有的 Codex 本地控制套接字。可按线程授权查看对话、空闲时发消息和处理单次命令审批。没有共享接口时只读跟踪，不支持原生写入。支持 HAPI 会话汇总、待办、搜索、多屏独立窗口、私网 HTTPS，以及可选 MeshCentral 清单与远程桌面跳转。管理电脑准备 Node.js 22 和 npm。外部 HAPI Hub 可选。
 
 ```sh
 npm ci

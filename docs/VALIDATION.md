@@ -1,3 +1,9 @@
+# 0.8.0-alpha.1 验收
+
+新增审批票据过期、跨线程和动作范围检查。测试命令沿用下文，另执行 dotnet build tests/socket-owner -c Release 和 MW_LOCAL=1 MW_OWNER=1 node --import tsx tests/flow.ts。Mac 需设置 MULTIWORK_HAPI_BIN，Windows CI 自动使用隔离的 Codex CLI。
+
+私有套接字测试使用独立 CODEX_HOME，启动监听 unix:// 的真实 app-server，原客户端创建任务。助手未配置 TCP 端口，运行中接入后验证忙碌保护、对话文字、同线程后续任务和单次命令审批。模型由本地服务模拟，命令只输出固定测试标记。撤销后原客户端继续下一轮。测试客户端位于 tests/socket-owner，不进入安装包。该测试不代表所有桌面版都默认开放此接口。未验证实体 Windows 桌面应用。
+
 # 0.7.0-alpha.1 验收
 
 - 原有 13 项测试加上多屏切换、旧帧与未选线程拒绝测试，共 14 项。tests/companion.ts 用模拟记录检查无 WebSocket 时的授权、线程限制和撤销。不会触发操作系统协议处理程序。
