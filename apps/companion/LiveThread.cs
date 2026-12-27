@@ -91,7 +91,7 @@ sealed class LiveThread : IDisposable
                 if (Str(thread, "id") != id) continue;
                 var history = Messages(thread);
                 var pending = asks.Where(k => k.Value.session == session).Take(3).Select(k => new { ticket = k.Key, k.Value.command, k.Value.cwd, k.Value.reason, k.Value.decline }).ToArray();
-                rows.Add(new { id = session, history, reply = (string?)null, pending, activity = Str(thread.GetProperty("status"), "type") });
+                rows.Add(new { id = session, history, reply = (string?)null, pending, activity = thread.GetProperty("status").TryGetProperty("activeFlags", out var flags) && flags.ValueKind == JsonValueKind.Array && flags.EnumerateArray().Any(f => f.ValueKind == JsonValueKind.String && f.GetString() == "waitingOnApproval") ? "waitingOnApproval" : Str(thread.GetProperty("status"), "type") });
             }
         }
         catch { Dispose(); return []; }
@@ -180,7 +180,7 @@ sealed class LiveThread : IDisposable
             if (!string.IsNullOrEmpty(token) && Environment.GetEnvironmentVariable("MULTIWORK_CODEX_WS_PORT") == port.ToString()) socket.Options.SetRequestHeader("Authorization", "Bearer " + token);
             await socket.ConnectAsync(new Uri($"ws://127.0.0.1:{port}/"), deadline.Token);
         }
-        await Call("initialize", new { clientInfo = new { name = "multiwork_attached", version = "0.10.0" }, capabilities = new { experimentalApi = true } });
+        await Call("initialize", new { clientInfo = new { name = "multiwork_attached", version = "0.11.0" }, capabilities = new { experimentalApi = true } });
         await socket.SendAsync("{\"method\":\"initialized\"}"u8.ToArray(), WebSocketMessageType.Text, true, deadline.Token);
         var choices = new List<string>();
         foreach (var id in (await Loaded()).Take(32))

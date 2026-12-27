@@ -1,3 +1,4 @@
+import { mobileAccess } from "./mobile.ts";
 import { threads, reports } from "./thread.ts";
 import { desktop } from "./desktop.ts";
 import { addresses, gateway } from "./lan.ts";
@@ -71,6 +72,7 @@ export function pairing(
   update: (patch: Partial<Snapshot>) => void,
   meshInvite?: string,
   nodes: () => string[] = () => [],
+  installed = false,
 ) {
   let records: Entry[] =
     file && existsSync(file)
@@ -78,7 +80,9 @@ export function pairing(
       : [];
   const heartbeats = new Map<
     string,
-    { seen: number } & z.infer<typeof activity>
+    { seen: number; approvals: number; running: boolean } & z.infer<
+      typeof activity
+    >
   >();
   const thread = threads(app, (peer, session, queue) => {
     const beat = heartbeats.get(peer);
@@ -109,23 +113,28 @@ export function pairing(
       );
     },
   );
-  function publish() {
-    update({
-      peers: records.map(({ id, name, os, meshId }) => {
-        const data = heartbeats.get(id);
-        return {
-          id,
-          name,
-          os,
-          seen: data?.seen ?? 0,
-          recent: data?.recent ?? null,
-          sharing: shares.available(id),
-          meshId,
-          capabilities: data?.capabilities,
-        };
-      }),
+  function snapshot() {
+    return records.map(({ id, name, os, meshId }) => {
+      const data = heartbeats.get(id);
+      return {
+        id,
+        name,
+        os,
+        seen: data?.seen ?? 0,
+        approvals: data?.approvals,
+        running: data?.running,
+        recent: data?.recent ?? null,
+        sharing: shares.available(id),
+        meshId,
+        capabilities: data?.capabilities,
+      };
     });
   }
+  function publish() {
+    update({ peers: snapshot() });
+  }
+  if (installed && file && !publicOrigin)
+    mobileAccess(app, shares, snapshot, file + ".tls");
   function save(next: Entry[]) {
     if (file) {
       writeFileSync(file + ".tmp", JSON.stringify(next), { mode: 0o600 });
@@ -207,11 +216,19 @@ export function pairing(
     const data = activity.safeParse(req.body);
     if (!data.success) return res.code(400).send();
     const { replies, ack, ...state } = data.data;
-    heartbeats.set(peer.id, { ...state, seen: Date.now() });
+    const authorized =
+      replies?.filter((x) => state.capabilities?.following?.includes(x.id)) ??
+      [];
+    const approvals = authorized.reduce(
+      (n, row) =>
+        n +
+        (row.pending?.length || (row.activity === "waitingOnApproval" ? 1 : 0)),
+      0,
+    );
+    const running = authorized.some((row) => row.activity === "active");
+    heartbeats.set(peer.id, { ...state, seen: Date.now(), approvals, running });
     const message = thread.report(peer.id, {
-      replies: replies?.filter((x) =>
-        state.capabilities?.following?.includes(x.id),
-      ),
+      replies: authorized,
       ack,
     });
     publish();

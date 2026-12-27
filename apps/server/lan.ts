@@ -24,6 +24,19 @@ export async function gateway(
 ) {
   if (host !== "127.0.0.1" && !addresses().includes(host))
     throw Error("Private address required");
+  const { cert, key, fingerprint } = certificate(host, folder);
+  const listener = Fastify({
+    https: { cert, key },
+    bodyLimit: 500000,
+    requestTimeout: 10000,
+  });
+  registerGateway(listener, app);
+  const origin = await listener.listen({ host, port });
+  return { origin, fingerprint, close: () => listener.close() };
+}
+export function certificate(host: string, folder: string) {
+  if (host !== "127.0.0.1" && !addresses().includes(host))
+    throw Error("Private address required");
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const keyFile = folder + "/" + host + ".key",
     certFile = folder + "/" + host + ".pem";
@@ -68,11 +81,9 @@ export async function gateway(
     ":",
     "",
   );
-  const listener = Fastify({
-    https: { cert, key: readFileSync(keyFile) },
-    bodyLimit: 500000,
-    requestTimeout: 10000,
-  });
+  return { cert, key: readFileSync(keyFile), fingerprint };
+}
+function registerGateway(listener: FastifyInstance, app: FastifyInstance) {
   for (const url of ["/agent/enroll", "/agent/heartbeat", "/agent/share"]) {
     listener.post(url, async (req, res) => {
       if (req.headers.origin) return res.code(403).send();
@@ -93,6 +104,4 @@ export async function gateway(
         .send(r.body);
     });
   }
-  const origin = await listener.listen({ host, port });
-  return { origin, fingerprint, close: () => listener.close() };
 }

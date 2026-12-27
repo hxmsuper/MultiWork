@@ -22,6 +22,8 @@ export type Snapshot = {
     os: string;
     seen: number;
     sharing?: boolean;
+    approvals?: number;
+    running?: boolean;
     meshId?: string;
     capabilities?: {
       machineId?: string;

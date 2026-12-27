@@ -1,3 +1,4 @@
+import { MobileWall } from "./mobile.tsx";
 import { Pair } from "./pair.tsx";
 import { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
@@ -83,7 +84,7 @@ function App() {
         </div>
         {s && <Pair peers={s.peers} devices={s.devices} desktop />}
         <p>
-          管理页面只在本机开放。重启后请重新开启原局域网地址。结束使用时从顶部退出应用。
+          管理页面只在本机开放。跨设备同屏需单独开启访问。重启后请重新开启原局域网地址。
         </p>
       </main>
     );
@@ -403,7 +404,9 @@ function App() {
   );
 }
 createRoot(document.getElementById("root")!).render(
-  desktop ? (
+  document.documentElement.dataset.wall ? (
+    <MobileWall />
+  ) : desktop ? (
     <Gui>
       <App />
     </Gui>

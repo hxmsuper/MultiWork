@@ -41,6 +41,7 @@ export function createApp(config?: Live) {
       publish,
       config.meshInvite,
       () => state.mesh?.nodes.map((n) => n.id) ?? [],
+      !!config.desktopLogin,
     );
     watch(app, config, publish);
   }

@@ -1,0 +1,396 @@
+.wallAnchor {
+  margin: 20px 0;
+  scroll-margin-top: 14px;
+}
+.remoteWall {
+  background: #eef2fa;
+  padding: 16px;
+  border: 1px solid #d7dfed;
+  border-radius: 18px;
+}
+.wallTop,
+.tileHead,
+.pick {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.wallTop {
+  flex-wrap: wrap;
+}
+.wallTop h2 {
+  margin-right: auto;
+  color: #172542;
+  font-size: 18px;
+}
+.wallTop button,
+.wallTop select,
+.tile button,
+.tile select,
+.bring {
+  width: auto;
+  margin: 0;
+  color: #213154;
+  background: white;
+  border: 1px solid #d1daeb;
+  padding: 0 11px;
+  min-height: 40px;
+  font-size: 14px;
+}
+.wallTop button:first-of-type {
+  color: white;
+  background: #4252ce;
+}
+.wallHint {
+  margin: 12px 0;
+  line-height: 1.55;
+  color: #4a5c7a;
+}
+.mosaic {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+.mosaic[data-layout="6"],
+.mosaic[data-layout="9"] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.mosaic[data-layout="1"] {
+  grid-template-columns: 1fr;
+}
+.bay {
+  min-width: 0;
+}
+.tile {
+  overflow: hidden;
+  background: #131d32;
+  color: #fff;
+  border-radius: 15px;
+  border: 2px solid transparent;
+}
+.tile.picked {
+  border-color: #778bff;
+  box-shadow: 0 0 0 2px #4659da;
+}
+.tile .tileHead {
+  padding: 4px 8px;
+  background: #22304c;
+}
+.picked .tileHead {
+  background: #334993;
+}
+.tile .tileHead button,
+.tile .bar button {
+  background: transparent;
+  color: #eff4ff;
+  border: 0;
+  flex-shrink: 0;
+  padding: 0 8px;
+}
+.tile button:hover,
+.wallTop button:hover {
+  filter: brightness(0.92);
+}
+.tile .tileHead .pick {
+  justify-content: flex-start;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 650;
+  text-align: left;
+}
+.pick svg {
+  flex-shrink: 0;
+}
+.pick span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.aiLabel {
+  color: #cfddf5;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.alerting .aiLabel {
+  background: #ffcf71;
+  color: #532c05;
+  border-radius: 6px;
+  padding: 4px 7px;
+  font-weight: 650;
+}
+.alerting {
+  border-color: #ffbd48;
+}
+.tile .screen {
+  border-radius: 0;
+  padding: 0 10px 10px;
+  background: transparent;
+  margin: 0;
+}
+.tile p,
+.tile .bar,
+.tile [role="status"] {
+  color: #cfddf5;
+  font-size: 13px;
+}
+.tile .bar {
+  margin: 0;
+  gap: 0;
+}
+.tile .bar button {
+  font-size: 12px;
+}
+.tile .screen img {
+  width: 100%;
+  height: auto;
+  max-height: none;
+  border-radius: 6px;
+  margin: 0;
+  touch-action: manipulation;
+  cursor: zoom-in;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.tile .screen img.interactive {
+  touch-action: none;
+  cursor: crosshair;
+}
+.tile .actions {
+  margin-top: 8px;
+  gap: 6px;
+  align-items: center;
+}
+.tile .actions input {
+  flex: 1 1 135px;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+  font-size: 16px;
+  padding: 9px;
+}
+.tile .actions select {
+  max-width: 100%;
+}
+.tile .actions button[aria-pressed="true"] {
+  background: #93aeff;
+  opacity: 1;
+}
+.remoteWall.maximized,
+.tile.expanded,
+.remoteWall:fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 85;
+  overflow: auto;
+  border-radius: 0;
+}
+.remoteWall:fullscreen {
+  height: 100dvh;
+  width: 100%;
+  background: #101a2f;
+  color: white;
+}
+.remoteWall:fullscreen .wallHint,
+.remoteWall:fullscreen h2 {
+  color: white;
+}
+.tile.expanded {
+  z-index: 90;
+}
+.tile.expanded .tileHead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+.tile.expanded .screen img,
+.popout .screen img {
+  margin: auto;
+  width: auto;
+  max-width: 100%;
+  max-height: calc(100dvh - 108px);
+  object-fit: contain;
+}
+.popout {
+  background: #131d32;
+  margin: 0;
+}
+.popout .tile {
+  border-radius: 0;
+}
+body:has(.zooming),
+body:has(.maximized) {
+  overflow: hidden;
+}
+@media (max-width: 1020px) {
+  .mosaic[data-layout="6"],
+  .mosaic[data-layout="9"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 680px) {
+  .remoteWall {
+    padding: 9px;
+  }
+  .mosaic,
+  .mosaic[data-layout="6"],
+  .mosaic[data-layout="9"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wallTop h2 {
+    font-size: 16px;
+  }
+  .tile .tileHead {
+    gap: 1px;
+  }
+  .tile .tileHead button {
+    padding: 0 5px;
+  }
+  .tile .actions button {
+    min-height: 44px;
+  }
+  .tile .pick svg {
+    display: none;
+  }
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .remoteWall {
+    padding: 8px;
+  }
+  .wallHint {
+    display: none;
+  }
+  .mosaic {
+    margin-top: 8px;
+  }
+  .tile.expanded .screen img {
+    max-height: calc(100dvh - 95px);
+  }
+}
+.mobileAccess {
+  margin: 18px 0;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.mobileAccess summary {
+  cursor: pointer;
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  font-weight: 600;
+  color: #3a4bb4;
+}
+.mobileAccess button {
+  display: inline-flex;
+  width: auto;
+  max-width: 100%;
+  margin: 10px 6px 0 0;
+  background: #4252c6;
+  color: white;
+}
+.mobileAccess code {
+  font-size: 13px;
+}
+.mobileAccess b {
+  font-size: 18px;
+  color: #253679;
+}
+.mobileWall form {
+  max-width: 480px;
+  margin: 10vh auto;
+}
+.mobileWall .row {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.pair .peer > .row > button,
+.pair > .bar > button,
+.pair .actions > button {
+  width: auto;
+  max-width: 100%;
+  margin: 0;
+}
+.pair .peer > .row > button {
+  background: white;
+  color: #97402e;
+  border-color: #e6c8c4;
+}
+.pair .peer > .row > div {
+  min-width: 0;
+  flex: 1;
+}
+.pair .peer > .actions {
+  margin-top: 12px;
+}
+.tile .placeholder {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16/9;
+  background: #10192c;
+  color: #acbbd3;
+  font-size: 13px;
+  border-radius: 7px;
+}
+@media (min-width: 1021px) {
+  .maximized .mosaic {
+    --rows: 2;
+  }
+  .maximized .mosaic[data-layout="9"] {
+    --rows: 3;
+  }
+  .maximized .mosaic:is([data-layout="1"], [data-layout="2"]) {
+    --rows: 1;
+  }
+  .maximized .tile:not(.expanded) .screen img {
+    width: auto;
+    max-width: 100%;
+    max-height: max(100px, calc((100dvh - 138px) / var(--rows) - 110px));
+    margin: auto;
+  }
+}
+@media (max-width: 680px) {
+  .maximized .mosaic:not([data-layout="1"]) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .maximized .bay:has(.picked) {
+    grid-column: 1/-1;
+  }
+  .maximized .tile:not(.picked) .tileHead {
+    flex-wrap: wrap;
+    gap: 0;
+    padding: 0 3px;
+  }
+  .maximized .tile:not(.picked) .tileHead .pick {
+    flex-basis: 100%;
+    min-height: 32px;
+  }
+  .maximized .tile:not(.picked) .tileHead button:not(.pick) {
+    min-width: 31px;
+    min-height: 32px;
+  }
+  .maximized .tile:not(.picked) .aiLabel {
+    margin-right: auto;
+    font-size: 11px;
+  }
+  .maximized .tile:not(.picked) .screen {
+    padding: 0 4px 5px;
+  }
+  .maximized .tile:not(.picked) .bar b {
+    font-size: 11px;
+    font-weight: 400;
+  }
+  .maximized .tile:not(.picked) .bar button {
+    font-size: 11px;
+    padding: 0 2px;
+    min-height: 32px;
+  }
+  .maximized .wallHint {
+    display: none;
+  }
+  .maximized .wallTop {
+    margin-bottom: 8px;
+  }
+}

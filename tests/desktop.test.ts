@@ -455,3 +455,45 @@ test("排队发送需设备和线程同时授权，不能审批，撤权后不�
     await app.close();
   }
 });
+
+test("预览与隐藏画面禁止输入，切换操作对象丢弃排队输入，恢复后必须收到新帧", async () => {
+  const { app, create, source, admin } = await fixture();
+  try {
+    const p = await create(),
+      path = "desktop/" + p.id,
+      id = randomUUID(),
+      viewer = randomUUID(),
+      grant = randomUUID(),
+      frame = "/9j/dGVzdA==";
+    const read = (profile: string) =>
+      admin(path, { action: "read", viewer, revision: 0, profile });
+    const send = (revision: number) =>
+      admin(path, {
+        action: "input",
+        viewer,
+        revision,
+        event: { kind: "enter" },
+      });
+    const update = async () =>
+      (await source(p.token, { action: "update", id, frame, grant })).json();
+    await source(p.token, { action: "start", id });
+    await read("focus");
+    await update();
+    assert.equal((await send(1)).statusCode, 200);
+    await read("preview");
+    const preview = await update();
+    assert.equal(preview.profile, "preview");
+    assert.equal(preview.event, undefined);
+    assert.equal((await send(2)).statusCode, 403);
+    await read("parked");
+    assert.equal((await update()).profile, "parked");
+    assert.equal((await read("parked")).json().frame, undefined);
+    assert.equal((await read("focus")).json().control, false);
+    await update();
+    assert.equal((await send(2)).statusCode, 409);
+    assert.equal((await send(3)).statusCode, 200);
+    assert.deepEqual((await update()).event, { kind: "enter" });
+  } finally {
+    await app.close();
+  }
+});

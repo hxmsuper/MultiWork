@@ -19,6 +19,9 @@ jobs:
       - run: npm run build
       - run: npm run test:browser
   windows:
+    outputs:
+      artifact: ${{ steps.package.outputs.artifact-id }}
+      digest: ${{ steps.package.outputs.artifact-digest }}
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -80,6 +83,8 @@ jobs:
           $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
           if ($shortcut.Arguments -ne '--gui' -or $shortcut.TargetPath -ne "$app\MultiWork.exe") { throw "Invalid launch entry" }
           $env:MW_GUI_EXE = $shortcut.TargetPath
+          node --import tsx tests/wall.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --import tsx tests/gui.ts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:MW_CODEX_EXE = (Get-ChildItem "$env:RUNNER_TEMP/codex-test" -Filter codex.exe -Recurse | Select-Object -First 1).FullName
@@ -88,7 +93,80 @@ jobs:
           $uninstall = Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
           if ($uninstall.ExitCode -ne 0 -or (Test-Path $env:MW_GUI_EXE)) { throw "Uninstall failed" }
       - uses: actions/upload-artifact@v6
+        id: package
         with:
           name: windows-companion
           path: artifacts/MultiWork-Windows-x64-Setup.exe
           retention-days: 7
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 15
+    outputs:
+      artifact: ${{ steps.package.outputs.artifact-id }}
+      digest: ${{ steps.package.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.405"
+      - run: npm ci
+      - run: bash scripts/package.sh
+      - name: Verify Mac package and exercise the installed capture path
+        run: |
+          set -euo pipefail
+          pkgutil --expand-full artifacts/MultiWork-macOS-arm64.pkg "$RUNNER_TEMP/extracted"
+          app="$RUNNER_TEMP/extracted/Payload/MultiWork.app"
+          codesign --verify --deep --strict "$app"
+          plutil -lint "$app/Contents/Info.plist"
+          export MW_GUI_EXE="$app/Contents/MacOS/MultiWork"
+          "$MW_GUI_EXE" --check-hub
+          node --import tsx tests/gui.ts
+          node --import tsx tests/wall.ts
+      - uses: actions/upload-artifact@v6
+        id: package
+        with:
+          name: macos-companion
+          path: artifacts/MultiWork-macOS-arm64.pkg
+          retention-days: 7
+
+  stage:
+    if: github.repository == 'hxmsuper/MultiWork' && github.event_name == 'push' && github.ref == 'refs/tags/v0.11.0-alpha.1'
+    needs: [demo, windows, macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Stage only tested binaries and checksums in a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          WIN_ID: ${{ needs.windows.outputs.artifact }}
+          WIN_HASH: ${{ needs.windows.outputs.digest }}
+          MAC_ID: ${{ needs.macos.outputs.artifact }}
+          MAC_HASH: ${{ needs.macos.outputs.digest }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq .object.sha)" = "$GITHUB_SHA"
+          fetch_package() {
+            gh api "repos/$GH_REPO/actions/artifacts/$1/zip" > package.zip
+            echo "$2  package.zip" | sha256sum --check
+            test "$(unzip -Z1 package.zip)" = "$3"
+            unzip -p package.zip "$3" > "$3"
+          }
+          win=MultiWork-Windows-x64-Setup.exe
+          mac=MultiWork-macOS-arm64.pkg
+          fetch_package "$WIN_ID" "$WIN_HASH" "$win"
+          fetch_package "$MAC_ID" "$MAC_HASH" "$mac"
+          test "$(head -c 2 "$win")" = "MZ"
+          test "$(head -c 4 "$mac")" = "xar!"
+          sha256sum "$mac" "$win" | tee SHA256SUMS
+          sha256sum SHA256SUMS
+          gh api -H "Accept: application/vnd.github.raw+json" "repos/$GH_REPO/contents/docs/RELEASE-0.11.md?ref=$GITHUB_SHA" > release.md
+          gh release create "$GITHUB_REF_NAME" --verify-tag --target "$GITHUB_SHA" --draft --prerelease --title 'MultiWork 0.11.0 Alpha 1 · 多设备实时同屏与集中远控' --notes-file release.md "$mac" "$win" SHA256SUMS

@@ -71,6 +71,9 @@ type Share = {
   sourceAt: number;
   viewerAt?: number;
   viewer?: string;
+  owner?: string;
+  frameAt?: number;
+  profile?: "preview" | "focus" | "parked";
   frame?: string;
   revision: number;
   grant?: string;
@@ -160,7 +163,8 @@ export function desktop(
       s.target = undefined;
       s.pending = undefined;
     }
-    if (s.viewer && m.frame) {
+    if (s.viewer && m.frame && s.profile !== "parked") {
+      s.frameAt = Date.now();
       s.frame = m.frame;
       s.revision++;
     }
@@ -168,78 +172,115 @@ export function desktop(
       s.pending = undefined;
       s.first = s.revision;
     }
-    s.grant = s.viewer && m.frame ? m.grant : undefined;
+    s.grant =
+      s.viewer && m.frame && s.profile === "focus" ? m.grant : undefined;
     const event =
       s.grant && s.pending && Date.now() - s.pending.at < 1400
         ? s.pending.event
         : undefined;
     s.pending = undefined;
-    return { viewing: !!s.viewer, event };
+    return {
+      viewing: !!s.viewer,
+      event,
+      ...(s.profile !== "focus" && s.profile ? { profile: s.profile } : {}),
+    };
   });
   const viewer = z.object({
     action: z.enum(["read", "stop", "input", "switch"]),
+    profile: z.enum(["focus", "preview", "parked"]).default("focus"),
     event: input.optional(),
     screen: slot.default(0),
     viewer: z.string().uuid(),
     revision: z.number().int(),
   });
-  app.post<{ Params: { peer: string } }>(
-    "/api/v1/desktop/:peer",
-    async (req, res) => {
-      const peer = req.params.peer;
-      const s = current(peer);
-      if (!s) return res.code(410).send();
-      const data = viewer.safeParse(req.body);
-      if (!data.success) return res.code(400).send();
-      const m = data.data;
-      if (s.viewer && m.viewer !== s.viewer) return res.code(409).send();
-      if (m.action === "switch") {
-        if (!s.viewer || m.screen >= s.count || s.target !== undefined)
+  function register(target: FastifyInstance, owner: string) {
+    target.post<{ Params: { peer: string } }>(
+      "/api/v1/desktop/:peer",
+      async (req, res) => {
+        const peer = req.params.peer;
+        const s = current(peer);
+        if (!s) return res.code(410).send();
+        const data = viewer.safeParse(req.body);
+        if (!data.success) return res.code(400).send();
+        const m = data.data;
+        if (s.viewer && (m.viewer !== s.viewer || s.owner !== owner))
           return res.code(409).send();
-        if (m.screen !== s.screen) {
-          s.target = m.screen;
+        if (m.action === "switch") {
+          if (
+            s.profile !== "focus" ||
+            !s.viewer ||
+            m.screen >= s.count ||
+            s.target !== undefined
+          )
+            return res.code(409).send();
+          if (m.screen !== s.screen) {
+            s.target = m.screen;
+            s.pending = undefined;
+            s.grant = undefined;
+          }
+          return { ok: true };
+        }
+        if (m.action === "input") {
+          if (
+            s.target !== undefined ||
+            m.screen !== s.screen ||
+            m.revision < s.first
+          )
+            return res.code(409).send();
+          if (
+            s.profile !== "focus" ||
+            !s.grant ||
+            !s.viewer ||
+            !s.frame ||
+            !m.event
+          )
+            return res.code(403).send();
+          if (
+            m.revision < 1 ||
+            m.revision > s.revision ||
+            s.revision - m.revision > 3 ||
+            Date.now() - (s.frameAt ?? 0) > 1800 ||
+            s.pending
+          )
+            return res.code(409).send();
+          if (m.event.kind === "thread" && !selected(peer, m.event.id))
+            return res.code(403).send();
+          s.pending = { at: Date.now(), event: m.event };
+          return { queued: true };
+        }
+        if (m.action === "stop") {
+          if (!s.viewer) return res.code(403).send();
+          close(peer);
+          return { ok: true };
+        }
+        if (s.profile !== m.profile) {
           s.pending = undefined;
           s.grant = undefined;
+          s.profile = m.profile;
+          if (m.profile === "parked") s.frame = undefined;
         }
-        return { ok: true };
-      }
-      if (m.action === "input") {
-        if (
-          s.target !== undefined ||
-          m.screen !== s.screen ||
-          m.revision < s.first
-        )
-          return res.code(409).send();
-        if (!s.grant || !s.viewer || !s.frame || !m.event)
-          return res.code(403).send();
-        if (
-          m.revision < 1 ||
-          m.revision > s.revision ||
-          s.revision - m.revision > 3 ||
-          Date.now() - s.sourceAt > 1800 ||
-          s.pending
-        )
-          return res.code(409).send();
-        if (m.event.kind === "thread" && !selected(peer, m.event.id))
-          return res.code(403).send();
-        s.pending = { at: Date.now(), event: m.event };
-        return { queued: true };
-      }
-      if (m.action === "stop") {
-        if (!s.viewer) return res.code(403).send();
-        close(peer);
-        return { ok: true };
-      }
-      s.viewer = m.viewer;
-      s.viewerAt = Date.now();
-      return {
-        screen: s.screen,
-        count: s.count,
-        control: !!s.grant,
-        revision: s.revision,
-        frame: m.revision === s.revision ? undefined : s.frame,
-      };
-    },
-  );
-  return { available: (id: string) => shares.has(id), close };
+        s.owner = owner;
+        s.viewer = m.viewer;
+        s.viewerAt = Date.now();
+        return {
+          screen: s.screen,
+          count: s.count,
+          control: !!s.grant && Date.now() - (s.frameAt ?? 0) < 1800,
+          stale: !!s.frame && Date.now() - (s.frameAt ?? 0) > 3500,
+          revision: s.revision,
+          frame: m.revision === s.revision ? undefined : s.frame,
+        };
+      },
+    );
+  }
+  register(app, "manager");
+  function release(owner: string) {
+    for (const [peer, s] of shares) if (s.owner === owner) close(peer);
+  }
+  return {
+    available: (id: string) => shares.has(id),
+    close,
+    register,
+    release,
+  };
 }

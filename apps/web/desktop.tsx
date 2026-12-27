@@ -1,9 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useLayoutEffect } from "react";
 export function Desktop({
   peer,
   threads = [],
   review,
+  profile,
+  select,
+  zoom,
+  leave,
 }: {
+  profile: "preview" | "focus" | "parked";
+  select: () => void;
+  zoom: () => void;
+  leave: () => void;
   peer: string;
   threads?: string[];
   review?: string;
@@ -19,9 +27,74 @@ export function Desktop({
     y: number;
     screen: number;
     id: number;
+    allowed: boolean;
   } | null>(null);
   const change = useRef((n: number) => {});
   const wheel = useRef(0);
+  const wake = useRef(() => {});
+  const mode = useRef(profile);
+  const ready = useRef(false);
+  const lastTap = useRef<{ at: number; x: number; y: number } | undefined>(
+    undefined,
+  );
+  const pending = useRef<number | undefined>(undefined);
+  const cancel = () => {
+    clearTimeout(pending.current);
+    start.current = null;
+    lastTap.current = undefined;
+  };
+  useLayoutEffect(() => {
+    mode.current = profile;
+    wake.current();
+    ready.current = false;
+    enable(false);
+    edit("");
+    notice("");
+    if (profile === "parked") image("");
+    set(profile === "focus" ? "正在切换画质…" : "预览 · 点击选中");
+    return () => {
+      clearTimeout(pending.current);
+      start.current = null;
+    };
+  }, [profile]);
+  function tap(
+    at: { x: number; y: number },
+    target: { x: number; y: number },
+    sendTap: boolean,
+  ) {
+    const prev = lastTap.current;
+    const now = performance.now();
+    clearTimeout(pending.current);
+    if (
+      prev &&
+      now - prev.at < 340 &&
+      Math.hypot(at.x - prev.x, at.y - prev.y) < 0.06
+    ) {
+      cancel();
+      zoom();
+      return;
+    }
+    lastTap.current = { at: now, ...at };
+    if (!sendTap) {
+      select();
+      return;
+    }
+    if (Math.hypot(at.x - target.x, at.y - target.y) >= 0.009) {
+      cancel();
+      void send.current({
+        kind: "drag",
+        x: at.x,
+        y: at.y,
+        toX: target.x,
+        toY: target.y,
+      });
+    } else {
+      pending.current = window.setTimeout(() => {
+        if (ready.current && mode.current === "focus")
+          void send.current({ kind: "tap", x: at.x, y: at.y });
+      }, 350);
+    }
+  }
   function point(e: {
     currentTarget: HTMLImageElement;
     clientX: number;
@@ -54,6 +127,7 @@ export function Desktop({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           action,
+          profile: mode.current,
           viewer,
           revision,
           event,
@@ -66,13 +140,16 @@ export function Desktop({
       return r.json();
     }
     change.current = (n) => {
-      start.current = null;
+      cancel();
+      ready.current = false;
+      enable(false);
+      edit("");
       void signal("switch", undefined, n).catch(() =>
         notice("切换未完成，请重试"),
       );
     };
     send.current = async (event) => {
-      if (closed) return false;
+      if (closed || !ready.current || mode.current !== "focus") return false;
       try {
         await signal("input", event);
         notice("已排队，请核对画面");
@@ -85,6 +162,8 @@ export function Desktop({
     function close() {
       if (closed) return;
       closed = true;
+      ready.current = false;
+      cancel();
       clearTimeout(timer);
       void signal("stop").catch(() => {});
       enable(false);
@@ -94,16 +173,46 @@ export function Desktop({
       set("共享已结束");
     }
     exit.current = close;
+    let reading = false;
+    wake.current = () => {
+      if (!closed && !reading) {
+        clearTimeout(timer);
+        void read();
+      }
+    };
     async function read() {
+      reading = true;
       try {
+        const requested = mode.current;
         const result = await signal("read");
         if (closed) return;
+        if (requested !== mode.current) {
+          timer = window.setTimeout(read, 0);
+          return;
+        }
+        if (requested === "parked") {
+          revision = 0;
+          timer = window.setTimeout(read, 1500);
+          return;
+        }
         total(result.count ?? 1);
-        if (!result.control || result.screen !== slot) start.current = null;
+        if ((!result.control && ready.current) || result.screen !== slot) {
+          start.current = null;
+          clearTimeout(pending.current);
+        }
         slot = result.screen ?? 0;
         display(slot);
-        enable(!!result.control);
-        set(result.control ? "已授权控制 · 点击画面定位" : "实时预览 · 只读");
+        ready.current = result.control && requested === "focus";
+        enable(ready.current);
+        set(
+          result.stale
+            ? "画面过期 · 已暂停输入"
+            : requested === "preview"
+              ? "预览 · 点击选中"
+              : result.control
+                ? "已授权控制 · 点击画面定位"
+                : "实时预览 · 只读",
+        );
         if (!result.control) {
           edit("");
           notice("");
@@ -113,11 +222,13 @@ export function Desktop({
 
           revision = result.revision;
         }
-        timer = window.setTimeout(read, 300);
+        timer = window.setTimeout(read, requested === "focus" ? 240 : 900);
       } catch (err) {
         close();
         if (err instanceof Error && err.message === "409")
           set("已有其他窗口正在查看");
+      } finally {
+        reading = false;
       }
     }
     void read();
@@ -134,6 +245,7 @@ export function Desktop({
         <button
           onClick={() => {
             exit.current();
+            leave();
           }}
         >
           结束查看
@@ -154,7 +266,7 @@ export function Desktop({
           定位 Codex · {review.slice(-8)}
         </button>
       )}
-      {frame && count > 1 && (
+      {profile === "focus" && frame && count > 1 && (
         <div className="actions">
           {Array.from({ length: count }, (_, i) => (
             <button
@@ -168,36 +280,29 @@ export function Desktop({
           ))}
         </div>
       )}
+      {!frame && <div className="placeholder">等待共享画面…</div>}
       {frame && (
         <img
           alt="远程共享画面"
           src={frame}
-          style={{
-            touchAction: control ? "none" : "auto",
-            maxHeight: control ? "none" : undefined,
-            cursor: control ? "crosshair" : "zoom-in",
-          }}
+          className={control ? "interactive" : "observe"}
           draggable={false}
-          onClick={(e) => {
-            if (!control) void e.currentTarget.requestFullscreen?.();
-          }}
           onPointerDown={(e) => {
-            if (!control || !e.isPrimary || e.button !== 0) return;
+            if (!e.isPrimary || e.button !== 0) return;
             e.currentTarget.setPointerCapture(e.pointerId);
-            start.current = { ...point(e), screen, id: e.pointerId };
+            start.current = {
+              ...point(e),
+              screen,
+              id: e.pointerId,
+              allowed: control && ready.current,
+            };
           }}
-          onPointerCancel={() => (start.current = null)}
+          onPointerCancel={cancel}
           onPointerUp={(e) => {
             const a = start.current;
-            if (!control || !a || a.id !== e.pointerId || screen !== a.screen)
-              return;
+            if (!a || a.id !== e.pointerId || a.screen !== screen) return;
             start.current = null;
-            const b = point(e);
-            void send.current(
-              Math.hypot(b.x - a.x, b.y - a.y) < 0.009
-                ? { kind: "tap", x: a.x, y: a.y }
-                : { kind: "drag", x: a.x, y: a.y, toX: b.x, toY: b.y },
-            );
+            tap(a, point(e), a.allowed && control && ready.current);
           }}
           onWheel={(e) => {
             if (

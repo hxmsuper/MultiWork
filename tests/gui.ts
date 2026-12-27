@@ -158,6 +158,43 @@ try {
   const share = await popup;
   await share.locator("#start").waitFor();
   assert.ok(await share.locator("#grant").isDisabled());
+  // The installed helper must scale capture at the source, not just shrink a full frame in CSS.
+  await share.evaluate(`(() => {
+    Object.defineProperty(navigator.mediaDevices, "getDisplayMedia", {
+      value: async () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 1280;
+        canvas.height = 720;
+        const ctx = canvas.getContext("2d");
+        setInterval(() => {
+          ctx.fillStyle = "#267bd8";
+          ctx.fillRect(0, 0, 1280, 720);
+          ctx.fillStyle = "white";
+          ctx.fillText(String(Date.now()), 4, 25);
+        }, 100);
+        const stream = canvas.captureStream(10);
+        return stream;
+      },
+    });
+  })()`);
+  await share.locator("#start").click();
+  await button(manager, "全部同屏").click();
+  const width = async (n: number) =>
+    manager.waitForFunction(
+      (size) =>
+        document.querySelector<HTMLImageElement>(".tile img")?.naturalWidth ===
+        size,
+      n,
+      { timeout: 20000 },
+    );
+  await width(512);
+  await manager.locator(".tile img").click();
+  await width(1280);
+  await button(manager, "全部同屏").click();
+  await width(512);
+  await share.locator("#stop").click();
+  await manager.locator(".tile img").waitFor({ state: "detached" });
+  console.log("PASS installed capture adaptation, 512 -> 1280 -> 512");
   const reopened = await launch(helper);
   assert.equal(reopened.origin, new URL(helper.url()).origin);
   await helper.goto("about:blank");
