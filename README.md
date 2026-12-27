@@ -14,13 +14,17 @@ MultiWork 是一个开源、可自托管的项目。控制端和执行端是两�
 
 [下载安装包](https://github.com/hxmsuper/MultiWork/releases) · Windows x64 / macOS Apple 芯片
 
-连接助手自带 HAPI 和 RustDesk。Mac 上兼容的已加载线程可以在授权后通过工作台发送任务。Windows 已经开放本机 WebSocket 的 Codex app-server 支持原线程接入。仅使用 stdio 的会话可授权查看近期对话。兼容的 Codex 版本还支持向原线程排队发送任务，审批通过浏览器远控原窗口处理。
+从 0.10.0-alpha.1 起，两种角色共用一个图形安装包。Windows 双击 Setup.exe，Mac 安装 PKG。打开 MultiWork 后，默认浏览器会显示本机设备中心。
 
-[安装连接助手并使用一次性配对码](docs/PAIRING.md)。设备状态、Codex 会话控制和远程桌面分别授权。
+1. 管理电脑选择「管理电脑」，点击同网段的「局域网配对」，复制 5 分钟有效的一次性配对码。
+2. 其他电脑选择「连接这台电脑」，粘贴配对码。勾选要共享的会话，按需允许排队发送和浏览器远控，确认授权。
+3. 如需远控，再在被控电脑本机选择屏幕。管理端打开画面后，由被控电脑允许键鼠控制。审批在原窗口处理。
 
-## 接入真实 Codex 会话
+[安装、升级与授权](docs/PAIRING.md) · [测试范围](docs/VALIDATION.md)。安装包内置运行时、HAPI 和 RustDesk。查看对话需要已有的 Codex 记录，排队发送取决于原线程和本机 Codex 的兼容性。图形工作台默认只在本机开放。
 
-0.9.0-alpha.1 预览版会优先检测 Windows 上已有的 Codex 本地控制套接字。可按线程授权查看对话、空闲时发消息和处理单次命令审批。仅有 stdio 时，按提示输入 `q1` 可为第一个会话授权对话和队列。点「远控处理审批」前，请在原机助手第 ③ 步选择共享整个屏幕。详见[授权步骤](docs/PAIRING.md)和[测试范围](docs/STDIO.md)。支持 HAPI 会话汇总、待办、搜索、多屏独立窗口、私网 HTTPS，以及可选 MeshCentral 清单与远程桌面跳转。管理电脑准备 Node.js 22 和 npm。外部 HAPI Hub 可选。
+## 自托管与高级接入
+
+以下命令用于源码部署。手机、平板访问工作台需另配私网 HTTPS。需要外部 HAPI 汇总、MeshCentral 清单或私有套接字直连时，参阅[高级接入](docs/PAIRING.md)。准备 Node.js 22 和 npm。
 
 ```sh
 npm ci

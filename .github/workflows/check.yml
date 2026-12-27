@@ -61,12 +61,34 @@ jobs:
           $env:MW_CODEX_EXE = (Get-ChildItem "$env:RUNNER_TEMP/codex-test" -Filter codex.exe -Recurse | Select-Object -First 1).FullName
           $env:MW_LOCAL = "1"
           node --import tsx tests/flow.ts
-      - shell: pwsh
+      - name: Build and install the graphical Windows package
+        shell: pwsh
         run: |
-          Copy-Item LICENSE,scripts/Install.cmd artifacts/win-x64/
-          Compress-Archive -Path artifacts/win-x64/MultiWork.exe,artifacts/win-x64/hapi.exe,artifacts/win-x64/RustDesk.exe,artifacts/win-x64/NOTICES.txt,artifacts/win-x64/LICENSE,artifacts/win-x64/Install.cmd -DestinationPath artifacts/MultiWork-Windows-x64.zip
+          dotnet publish apps/companion -c Release -r win-x64 -p:OutputType=WinExe -o artifacts/win-x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/gui.mjs win-x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) { choco install innosetup --yes --no-progress }
+          & $compiler scripts/MultiWork.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $install = Start-Process artifacts/MultiWork-Windows-x64-Setup.exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Installer failed" }
+          $app = "$env:LOCALAPPDATA\Programs\MultiWork"
+          $link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\MultiWork\MultiWork.lnk"
+          if (!(Test-Path $link)) { throw "Missing Start menu shortcut" }
+          $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
+          if ($shortcut.Arguments -ne '--gui' -or $shortcut.TargetPath -ne "$app\MultiWork.exe") { throw "Invalid launch entry" }
+          $env:MW_GUI_EXE = $shortcut.TargetPath
+          node --import tsx tests/gui.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:MW_CODEX_EXE = (Get-ChildItem "$env:RUNNER_TEMP/codex-test" -Filter codex.exe -Recurse | Select-Object -First 1).FullName
+          node --import tsx tests/stdio-isolation.ts --gui-agent
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $uninstall = Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0 -or (Test-Path $env:MW_GUI_EXE)) { throw "Uninstall failed" }
       - uses: actions/upload-artifact@v6
         with:
           name: windows-companion
-          path: artifacts/MultiWork-Windows-x64.zip
+          path: artifacts/MultiWork-Windows-x64-Setup.exe
           retention-days: 7

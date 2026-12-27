@@ -1,18 +1,31 @@
-# 配对与授权 · 0.9.0-alpha.1
+# 配对与授权 · 0.10.0-alpha.1
 
-在开机运行的管理电脑上先按 [部署说明](DEPLOY.md) 启动本版工作台。建议同一可信局域网。其他电脑只安装连接助手。首次使用 Codex 前需在目标电脑登录 Codex，系统录屏和辅助功能权限由本人授予。配对不分发管理员密钥、模型凭据或 HAPI Hub 令牌。
+## 图形安装
 
-## 安装与配对
+从 [GitHub Releases](https://github.com/hxmsuper/MultiWork/releases) 下载对应架构的安装包并核对 SHA256SUMS。管理端和连接助手都包含在同一个安装包中。两台电脑建议使用同一版本。无需另外安装 Node.js、.NET 或 OpenSSL。
 
-1. 管理电脑打开 http://127.0.0.1:4179，登录后选「局域网配对」中与目标电脑同网段的地址。确认后，在该地址的 TCP 4181 开放设备专用 HTTPS 入口。主机需要支持 req -addext 的 OpenSSL。已部署 publicOrigin 时直接用「添加电脑」。本机测试码不能跨机器使用。
-2. 在目标电脑从 [GitHub Releases](https://github.com/hxmsuper/MultiWork/releases) 下载，核对 SHA256SUMS。Windows x64 解压 ZIP 后运行 Install.cmd，后续打开 %LOCALAPPDATA%\MultiWork\MultiWork.exe。Apple 芯片 Mac 安装 PKG 后打开 /Applications/MultiWork/Connect.command。自包含运行时，无需另装 .NET。预发布包没有开发者签名或公证，如系统限制请从可信源码构建，不需要关闭防护。
-3. 在前台助手粘贴完整配对码，核对工作台地址后输入别名。配对码携带工作台地址、随机码，以及局域网证书指纹。通过可信渠道传递，每个码 5 分钟内只能使用一次。下一台电脑重新生成。连接助手不会自动开机启动。
-4. 选择本次运行的授权。默认按回车跳过。确认后返回工作台的「已配对电脑」卡片操作。另有可选的最近 8 条记录更新时间提示，只为辅助判断本机活动。
+- **Windows x64** 双击 MultiWork-Windows-x64-Setup.exe，按向导安装到当前用户。安装完成后可直接打开，以后从开始菜单搜索 MultiWork。卸载前退出应用，在系统「已安装的应用」中移除。
+- **Apple 芯片 Mac** 双击 MultiWork-macOS-arm64.pkg，完成安装后打开「应用程序」中的 MultiWork。需要移除时先退出，再移走 MultiWork.app。
+- 预发布版本没有发行商或 Developer ID 签名，未公证。Mac 应用使用本地临时签名校验包内资源。如系统限制安装，可选择从可信源码构建，请保持系统保护开启。
+- 旧版升级时先退出旧助手和工作台。新应用不会替换旧版脚本目录。设备注册仍保存在当前用户的 MultiWork 数据目录，图形工作台使用独立的 desktop 子目录。原有源码工作台的配对清单不会自动迁移。换主机时请在原工作台移除设备，在助手里点「更换管理端」后重新配对。卸载不会代替撤权。
+
+## 连接电脑
+
+1. 在管理机打开 MultiWork，浏览器自动进入设备中心。选「管理电脑」，点击与另一台电脑同网段的「局域网配对」。仅在可信网络中确认，必要时在系统防火墙中允许专用网络的 TCP 4181。此 HTTPS 入口仅接受设备配对、心跳和画面上报。管理页面只在本机可用。「生成本机测试码」用于同一台电脑同时使用两种角色。
+2. 通过可信渠道把完整配对码传到目标电脑。它包含工作台地址、一次性随机码和局域网证书指纹。每个码只用一次，5 分钟过期。重新生成后旧码失效。
+3. 目标电脑打开 MultiWork，选「连接这台电脑」，粘贴配对码，核对地址和电脑名称。助手列出最近 12 个可识别的 Codex 记录，按项目、时间和线程末 8 位确认，最多选择 8 个。未选择时仅报告设备信息和在线状态。要查看对话，需在本机已有 Codex 和记录文件。列表包括历史记录，不能据此判断进程是否在线。
+4. 勾选会话会共享最近的用户和助手文字，可能含敏感信息。每条会话可单独勾选「允许排队发送」。兼容性检查失败时保留只读，实际授权显示在连接结果中。发送可能修改文件，断开连接不会取消已入队的任务。任务执行与审批仍归原窗口。
+5. 需要远控时勾选「启用浏览器远程控制」，点「确认授权并连接」，再点「打开屏幕授权」。在本机选择整个屏幕，管理端点「查看共享屏幕」，本机核对显示器并确认「允许控制 10 分钟」。远控期间可操作整台电脑，包括未勾选会话所在的窗口。用完请撤销控制、停止共享。
+6. 保持设备中心页面打开。可点「首页」切换角色，或重新打开应用找回连接。要更改权限，点「断开并重新选择权限」。下次连接保留配对关系，需重新授权会话与远控。点「退出应用」会关闭本机工作台和助手。所有设备中心页面停止联系约 3 分钟后服务也会退出。若浏览器休眠或登录过期，请重新打开应用。管理端重启后重新开启原局域网地址，地址变化时重新配对。
+
+## 源码部署与高级接入
+
+下面的编号输入和额外连接方式仅用于控制台版。图形界面使用对话记录、原线程队列和浏览器远控。若需 HAPI 原生附加、已有 WebSocket、独立 RustDesk 或 MeshCentral，可从源码构建控制台程序并传入 `--console`。管理端按[部署说明](DEPLOY.md)启动。使用源码工作台创建局域网证书需要支持 req -addext 的 OpenSSL。已部署 publicOrigin 时直接用「添加电脑」。首次连接时粘贴完整配对码并输入设备别名。
 
 ## 授权步骤
 
 1. **Codex**。输入 y 开始选择。发现已配置的 HAPI 时，输入 y 复用它，回车选择隔离模式。复用模式需要与管理电脑共用 Hub 和命名空间。无配置时默认隔离。支持的 Mac 线程按编号选择，工作台设备卡片点「内置 HAPI · 发送任务」。管理端确认后可发出任务，可能修改文件。审批留在原电脑。消息不自动重试，未确认时先检查原窗口。
-2. **远程桌面**。输入 y 打开随包 RustDesk，自动获取数字 ID，失败时可填写本机 ID。使用 RustDesk 的网络和原有授权策略，检查本机权限设置后再批准对方。管理端点击 RustDesk 连接，若浏览器没有协议处理程序，直接打开同一包中的 RustDesk，输入卡片显示的数字 ID。Mac 在 /Applications/MultiWork/RustDesk.app，Windows 在 %LOCALAPPDATA%\MultiWork\RustDesk.exe。使用浏览器控制时直接回车跳过 RustDesk。无需向 MultiWork 提供远程密码。退出助手或移除设备后应单独断开 RustDesk。
+2. **远程桌面**。输入 y 打开随包 RustDesk，自动获取数字 ID，失败时可填写本机 ID。使用 RustDesk 的网络和原有授权策略，检查本机权限设置后再批准对方。管理端点击 RustDesk 连接，若浏览器没有协议处理程序，直接打开同一包中的 RustDesk，输入卡片显示的数字 ID。Mac 在 /Applications/MultiWork.app/Contents/MacOS/RustDesk.app，Windows 在 %LOCALAPPDATA%\Programs\MultiWork\RustDesk.exe。使用浏览器控制时直接回车跳过 RustDesk。无需向 MultiWork 提供远程密码。退出助手或移除设备后应单独断开 RustDesk。
 3. 输入 a 可改用已有的 MeshCentral、AnyDesk。[Mesh 清单与邀请](DEPLOY.md) 由管理端配置。授权绑定对应节点后在原站登录。AnyDesk 支持读取本机数字 ID，或手动填写。这两个客户端不随包分发。
 4. **浏览器控制**。最后一项输入 y，在本机浏览器选择共享范围。默认只传画面，无音频。控制端在已登录工作台打开「查看共享屏幕」。
 
@@ -81,4 +94,4 @@ Windows 选择 y，发现已有 HAPI 配置时回车使用隔离模式。若没�
 
 ## 构建和验证
 
-Apple 芯片 Mac 上准备 .NET 10 SDK、Node.js 22、OpenSSL、pkgbuild、zip 和 Chrome。运行 npm ci、npm run build、bash scripts/package.sh，产物和校验清单位于 artifacts/。详见 [测试说明](VALIDATION.md)。
+在 Apple 芯片 Mac 上准备 .NET 10 SDK、Node.js 22、pkgbuild、codesign 和 Chrome。先运行 `npm ci`，再执行 `bash scripts/package.sh`。Windows x64 使用 Inno Setup 6，构建顺序和自动安装、卸载检查见 [Windows 工作流](../.github/workflows/check.yml)。打包脚本会校验下载的运行时和上游程序。详见[测试说明](VALIDATION.md)。

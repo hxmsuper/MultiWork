@@ -1,18 +1,32 @@
 #!/bin/bash
 set -euo pipefail
+npm run build
 dotnet restore apps/companion
-for platform in osx-arm64 win-x64; do
- dotnet publish apps/companion -c Release -r "$platform" --no-restore -p:UseSharedCompilation=false -o "artifacts/$platform"
- node scripts/notices.mjs "$platform"
-done
+dotnet publish apps/companion -c Release -r osx-arm64 --no-restore -p:UseSharedCompilation=false -o artifacts/osx-arm64
+node scripts/notices.mjs osx-arm64
 stage=$(mktemp -d)
-node scripts/bundle.mjs osx-arm64 "$stage"
-node scripts/bundle.mjs win-x64
-cp artifacts/osx-arm64/{MultiWork,hapi,NOTICES.txt} LICENSE "$stage/"
-printf '%s\n' '#!/bin/bash' 'cd "$(dirname "$0")"' 'exec ./MultiWork' > "$stage/Connect.command"
-chmod 755 "$stage/Connect.command"
+app="$stage/MultiWork.app/Contents"
+bin="$app/MacOS"
+mkdir -p "$bin" "$app/Resources"
+node scripts/bundle.mjs osx-arm64 "$bin"
+node scripts/gui.mjs osx-arm64
+cp artifacts/osx-arm64/{MultiWork,node,hapi} "$bin/"
+cp -R artifacts/osx-arm64/{NOTICES.txt,RUNTIME-NOTICES.txt,LICENSE,desktop.cjs,apps,dist} "$app/Resources/"
+cat > "$app/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>org.multiwork.desktop</string>
+<key>CFBundleName</key><string>MultiWork</string>
+<key>CFBundleExecutable</key><string>MultiWork</string>
+<key>CFBundleVersion</key><string>0.10.0</string>
+<key>CFBundleShortVersionString</key><string>0.10.0</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>LSUIElement</key><true/>
+</dict></plist>
+PLIST
+plutil -lint "$app/Info.plist"
+codesign --force --sign - "$stage/MultiWork.app"
+codesign --verify --deep --strict "$stage/MultiWork.app"
 printf '%s' '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><array/></plist>' > artifacts/fixed.plist
-pkgbuild --component-plist artifacts/fixed.plist --root "$stage" --install-location "/Applications/MultiWork" --identifier org.multiwork.companion --version 0.9.0 artifacts/MultiWork-macOS-arm64.pkg
-cp LICENSE scripts/Install.cmd artifacts/win-x64/
-(cd artifacts/win-x64 && zip -q ../MultiWork-Windows-x64.zip MultiWork.exe hapi.exe RustDesk.exe Install.cmd LICENSE NOTICES.txt)
-(cd artifacts && shasum -a 256 MultiWork-macOS-arm64.pkg MultiWork-Windows-x64.zip > SHA256SUMS)
+pkgbuild --component-plist artifacts/fixed.plist --root "$stage" --install-location /Applications --identifier org.multiwork.desktop --version 0.10.0 artifacts/MultiWork-macOS-arm64.pkg
+shasum -a 256 artifacts/MultiWork-macOS-arm64.pkg

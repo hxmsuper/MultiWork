@@ -1,6 +1,6 @@
 import { networkInterfaces } from "node:os";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { X509Certificate } from "node:crypto";
 import Fastify, { type FastifyInstance } from "fastify";
 
@@ -27,7 +27,17 @@ export async function gateway(
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const keyFile = folder + "/" + host + ".key",
     certFile = folder + "/" + host + ".pem";
-  if (!existsSync(certFile))
+  if (!existsSync(certFile) && process.env.MW_COMPANION_EXE) {
+    const pair = JSON.parse(
+      execFileSync(process.env.MW_COMPANION_EXE, ["--lan-cert", host], {
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 15000,
+      }),
+    );
+    writeFileSync(keyFile, pair.key, { mode: 0o600 });
+    writeFileSync(certFile, pair.cert, { mode: 0o600 });
+  } else if (!existsSync(certFile))
     execFileSync(
       "openssl",
       [

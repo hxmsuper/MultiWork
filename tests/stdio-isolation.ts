@@ -177,12 +177,26 @@ try {
   const login = await request("/login", "POST", { key });
   cookie = login.headers.get("set-cookie")!.split(";")[0];
   const invite = await (await request("/api/v1/pairing", "POST")).json();
-  const helper = launch(companionPath, []);
+  const gui = process.argv.includes("--gui-agent");
+  const helper = launch(
+    process.env.MW_GUI_EXE || companionPath,
+    gui ? ["--gui-agent"] : [],
+  );
   let events = "";
   helper.stdout.on("data", (chunk) => {
     events += chunk.toString();
   });
-  helper.stdin.end(invite.code + "\nStdio test\nn\ny\nq1\nn\ny\n");
+  if (gui)
+    helper.stdin.write(
+      JSON.stringify({
+        name: "Stdio GUI",
+        code: invite.code,
+        origin: null,
+        sessions: [{ id: threadId, send: true }],
+        remote: true,
+      }) + "\n",
+    );
+  else helper.stdin.end(invite.code + "\nStdio test\nn\ny\nq1\nn\ny\n");
   const snapshot = async () =>
     (await (await request("/api/v1/snapshot")).json()).peers[0];
   await until(

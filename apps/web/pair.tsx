@@ -6,10 +6,12 @@ export function Pair({
   peers = [],
   devices,
   mesh,
+  desktop,
 }: {
+  desktop?: boolean;
   peers: Snapshot["peers"];
   devices: Snapshot["devices"];
-  mesh: Snapshot["mesh"];
+  mesh?: Snapshot["mesh"];
 }) {
   const [invite, set] = useState<{
     code: string;
@@ -60,15 +62,24 @@ export function Pair({
       else set(undefined);
       void refresh();
     } catch {
-      show("操作失败，请检查工作台登录状态");
+      show(
+        host
+          ? "局域网入口未开启，请检查地址是否有效，以及端口 4181 是否被占用。"
+          : "操作失败，请检查工作台登录状态",
+      );
     }
   }
   return (
     <aside className="pair">
       <div className="bar">
         <h2>已配对电脑 · {peers.length}</h2>
-        <button onClick={() => post("pairing")}>添加电脑</button>
+        <button onClick={() => post("pairing")}>
+          {desktop && !lan.active ? "生成本机测试码" : "添加电脑"}
+        </button>
       </div>
+      {desktop && !lan.active && !lan.addresses.length && (
+        <p>未检测到局域网地址。请先连接可信 Wi-Fi 或有线网络，再刷新页面。</p>
+      )}
       {lan.active ? (
         <p>
           {lan.active}{" "}

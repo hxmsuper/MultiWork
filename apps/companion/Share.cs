@@ -13,7 +13,7 @@ using Microsoft.Extensions.Logging;
 sealed class Share : IAsyncDisposable
 {
     private WebApplication? app;
-    public async Task Open(HttpClient client, string origin, string[] threads)
+    public async Task<string> Open(HttpClient client, string origin, string[] threads, bool defer = false)
     {
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = Array.Empty<string>(), ContentRootPath = AppContext.BaseDirectory });
         builder.Logging.ClearProviders();
@@ -107,8 +107,10 @@ sealed class Share : IAsyncDisposable
         await server.StartAsync();
         local = server.Urls.Single().TrimEnd('/');
         var url = local + "/#" + nonce;
+        if (defer) return url;
         if (Environment.GetEnvironmentVariable("MULTIWORK_BROWSER_TEST") == "1") Console.WriteLine(url);
         else System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
+        return url;
     }
     public async ValueTask DisposeAsync() { if (app != null) await app.DisposeAsync(); }
 }

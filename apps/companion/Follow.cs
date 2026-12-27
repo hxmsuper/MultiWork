@@ -18,15 +18,33 @@ sealed class Follow
         history.Reverse();
         return new { id = entry.Key, reply, history };
     }).ToArray();
+    public static IEnumerable<FileInfo> Records(string home)
+    {
+        var root = new DirectoryInfo(Path.Combine(home, "sessions"));
+        if (!root.Exists || root.Attributes.HasFlag(FileAttributes.ReparsePoint)) return [];
+        return root.EnumerateFiles("rollout-*.jsonl", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 3, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint })
+          .Where(x => Regex.IsMatch(x.Name, @"-[a-fA-F0-9-]{36}\.jsonl$") && Guid.TryParseExact(x.Name[^42..^6], "D", out _)).OrderByDescending(x => x.LastWriteTimeUtc);
+    }
+
+    public void SelectGui(string home, Selection[] selections)
+    {
+        rootPath = Path.GetFullPath(Path.Combine(home, "sessions"));
+        if (selections.Length > 8) throw new InvalidDataException();
+        var records = Records(home).Take(12).ToArray();
+        foreach (var choice in selections)
+        {
+            var matches = records.Where(x => x.Name[^42..^6] == choice.Id).ToArray();
+            if (matches.Length != 1 || !Valid(matches[0], rootPath) || !shared.Add(choice.Id)) throw new InvalidDataException();
+            files[choice.Id] = matches[0];
+            if (choice.Send) Requested[choice.Id] = matches[0];
+        }
+    }
     public void Select(string home, IEnumerable<(string Session, string Thread)>? linked = null, bool queue = false)
     {
         try
         {
-            var root = new DirectoryInfo(Path.Combine(home, "sessions"));
-            rootPath = root.FullName;
-            if (!root.Exists || root.Attributes.HasFlag(FileAttributes.ReparsePoint)) return;
-            var records = root.EnumerateFiles("rollout-*.jsonl", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 3, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint })
-              .Where(x => Regex.IsMatch(x.Name, @"-[a-fA-F0-9-]{36}\.jsonl$") && Guid.TryParseExact(x.Name[^42..^6], "D", out _)).OrderByDescending(x => x.LastWriteTimeUtc);
+            rootPath = Path.GetFullPath(Path.Combine(home, "sessions"));
+            var records = Records(home);
             if (linked != null)
             {
                 foreach (var row in linked)

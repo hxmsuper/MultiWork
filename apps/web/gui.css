@@ -1,0 +1,171 @@
+.setupNav button:last-child {
+  margin-left: auto;
+}
+.setup {
+  max-width: 770px;
+  margin: clamp(32px, 8vh, 104px) auto;
+  overflow-wrap: anywhere;
+}
+.setup p,
+.setupNav {
+  line-height: 1.65;
+}
+.setup .eyebrow {
+  font-size: 14px;
+  font-weight: 650;
+  color: #4453c4;
+  margin-bottom: 10px;
+  letter-spacing: 0.08em;
+}
+.roles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+  margin: 30px 0;
+}
+.roles button,
+.grant {
+  padding: clamp(20px, 4vw, 32px);
+  border-radius: 20px;
+  background: white;
+  border: 1px solid #dce2ed;
+  box-shadow: 0 8px 24px #22336706;
+}
+.roles button {
+  flex-direction: column;
+  text-align: left;
+  align-items: flex-start;
+  gap: 8px;
+}
+.roles button:hover {
+  box-shadow: 0 10px 24px #3949ae14;
+  border-color: #6572d7;
+}
+.roles button > svg {
+  background: #edf0ff;
+  color: #4755ce;
+  border-radius: 15px;
+  padding: 13px;
+  width: 56px;
+  height: 56px;
+  margin-bottom: 14px;
+}
+.roles button:nth-child(2) > svg {
+  background: #dbf6ef;
+  color: #137a6f;
+}
+.roles b {
+  font-size: 22px;
+}
+.roles p {
+  margin: 0 0 20px;
+}
+.roles span,
+.setup .hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+}
+.roles span {
+  color: #404fc4;
+  font-weight: 600;
+}
+.roles span svg {
+  width: 18px;
+}
+.setup .hint {
+  margin-top: 24px;
+  font-size: 13px;
+}
+.setup svg {
+  flex-shrink: 0;
+}
+.grant {
+  margin: 24px 0;
+}
+.grant label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 550;
+}
+.grant > label:not(.remote) {
+  flex-direction: column;
+  align-items: stretch;
+  margin: 14px 0;
+}
+.grant .bar {
+  margin: 24px 0 4px;
+}
+.grant .bar h3 {
+  margin: 0;
+}
+.grant .session {
+  display: flex;
+  justify-content: space-between;
+  padding: 14px 0;
+  gap: 12px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid #e5e9f2;
+}
+.grant input[type="checkbox"] {
+  width: 19px;
+  height: 19px;
+  margin: 0;
+  padding: 0;
+  accent-color: #4150ce;
+}
+.grant .session p {
+  font-weight: 400;
+  font-size: 13px;
+  margin: 0;
+}
+.grant .session label:last-child {
+  font-size: 14px;
+}
+.grant .remote,
+.grant > button {
+  margin-top: 22px;
+}
+.grant .primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-decoration: none;
+  width: 100%;
+  min-height: 48px;
+  margin-top: 22px;
+  border-radius: 12px;
+  background: #4150c9;
+  color: white;
+}
+.grant .primary:hover {
+  background: #303ea9;
+}
+.setup [role="alert"] {
+  color: #ac3932;
+}
+@media (max-width: 600px) {
+  .roles {
+    grid-template-columns: 1fr;
+  }
+  .setupNav strong {
+    font-size: 17px;
+  }
+  .setupNav button {
+    padding: 0 8px;
+    font-size: 13px;
+    gap: 4px;
+  }
+  .setupNav {
+    gap: 5px;
+  }
+  .setup h1 {
+    font-size: 26px;
+  }
+  .grant .session label:last-child {
+    margin-left: 29px;
+  }
+}

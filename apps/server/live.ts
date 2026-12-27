@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 import type { Device, Snapshot } from "../../packages/contracts/index.ts";
 import { origin } from "../../packages/connectors/hapi.ts";
 export type Live = {
+  desktopLogin?: (key: string) => boolean;
   peersFile?: string;
   meshInvite?: string;
   tls?: { cert: Buffer; key: Buffer };
@@ -20,7 +21,11 @@ export function protect(app: FastifyInstance, config: Live) {
   const remote = config.publicOrigin ? origin(config.publicOrigin) : null;
   if (config.tls && !remote) throw Error("TLS requires publicOrigin");
   if (remote && !remote.startsWith("https://")) throw Error("Require HTTPS");
-  const name = remote ? "__Host-mw" : "mw";
+  const name = config.desktopLogin
+    ? "mw_" + randomBytes(8).toString("hex")
+    : remote
+      ? "__Host-mw"
+      : "mw";
   const sessions = new Map<
     string,
     { expires: number; close: Set<() => void> }
@@ -60,6 +65,8 @@ export function protect(app: FastifyInstance, config: Live) {
     )
       return res.code(403).send();
     const path = req.url.split("?")[0];
+    if (config.desktopLogin && path === "/instance" && req.method === "GET")
+      return;
     if (["/", "/main.js", "/main.css", "/login"].includes(path)) return;
     const id =
       req.headers.cookie
@@ -91,7 +98,11 @@ export function protect(app: FastifyInstance, config: Live) {
       typeof req.body?.key === "string" ? req.body.key : "",
     );
     const key = Buffer.from(config.key);
-    if (input.length !== key.length || !timingSafeEqual(input, key))
+    if (
+      config.desktopLogin
+        ? !config.desktopLogin(input.toString())
+        : input.length !== key.length || !timingSafeEqual(input, key)
+    )
       return res.code(401).send();
     const id = randomBytes(32).toString("hex");
     sessions.set(id, { expires: Date.now() + 8 * 3600000, close: new Set() });

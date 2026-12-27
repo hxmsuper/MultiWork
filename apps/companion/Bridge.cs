@@ -19,6 +19,16 @@ sealed class Bridge : IDisposable
     {
         var exe = CodexQueue.Find();
         follow.Select(home, queue: exe != null);
+        await GrantQueue(home, exe);
+    }
+    public async Task ConnectGui(Selection[] selections)
+    {
+        status = selections.Length > 0 ? "noEndpoint" : "off";
+        follow.SelectGui(Gui.Home, selections);
+        await GrantQueue(Gui.Home, CodexQueue.Find());
+    }
+    async Task GrantQueue(string home, string? exe)
+    {
         if (exe == null || follow.Requested.Count == 0) return;
         queue = new CodexQueue(home, exe);
         await queue.Grant(follow.Requested);

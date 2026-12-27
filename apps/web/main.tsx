@@ -25,6 +25,8 @@ const labels = {
   running: "执行中",
   unknown: "暂无信号",
 };
+import { Gui } from "./gui.tsx";
+const desktop = new URLSearchParams(location.search).has("desktop");
 function App() {
   const [s, set] = useState<Snapshot>();
   const [connected, link] = useState(false);
@@ -65,6 +67,26 @@ function App() {
       stream.close();
     };
   }, []);
+  if (desktop)
+    return (
+      <main>
+        <div className="intro">
+          <div>
+            <h1>管理电脑</h1>
+            <p>
+              跨电脑连接时，选择与对方同一网络的局域网地址，复制配对码到连接助手。
+            </p>
+          </div>
+          <small className={connected ? "live" : "warn"}>
+            {connected ? "实时同步" : "连接中…"}
+          </small>
+        </div>
+        {s && <Pair peers={s.peers} devices={s.devices} desktop />}
+        <p>
+          管理页面只在本机开放。重启后请重新开启原局域网地址。结束使用时从顶部退出应用。
+        </p>
+      </main>
+    );
   if (login) return <Login />;
   if (!s) return <main role="status">正在连接工作台…</main>;
   const stale = !connected || !s.online;
@@ -380,4 +402,12 @@ function App() {
     </>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(
+  desktop ? (
+    <Gui>
+      <App />
+    </Gui>
+  ) : (
+    <App />
+  ),
+);

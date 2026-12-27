@@ -43,11 +43,15 @@ sealed class LocalHub : IDisposable
             try
             {
                 using var file = JsonDocument.Parse(File.ReadAllText(settings));
-                var accessToken = file.RootElement.GetProperty("cliApiToken").GetString();
+                // The hub may write settings before it provisions the local token.
+                if (!file.RootElement.TryGetProperty("cliApiToken", out var token) || token.ValueKind != JsonValueKind.String) continue;
+                var accessToken = token.GetString();
+                if (string.IsNullOrWhiteSpace(accessToken)) continue;
                 using var r = await api.PostAsJsonAsync("api/auth", new { accessToken });
                 if (!r.IsSuccessStatusCode) continue;
                 var auth = await r.Content.ReadFromJsonAsync<JsonElement>();
-                api.DefaultRequestHeaders.Authorization = new("Bearer", auth.GetProperty("token").GetString());
+                if (!auth.TryGetProperty("token", out var bearer) || bearer.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(bearer.GetString())) continue;
+                api.DefaultRequestHeaders.Authorization = new("Bearer", bearer.GetString());
                 Console.WriteLine("内置 HAPI 就绪，仅本机可访问。");
                 return;
             }
