@@ -11,9 +11,9 @@
 
 ### 适用范围
 
-- 临时入口默认关闭。默认使用 [Tunnelmole](https://tunnelmole.com/docs/)，也可以选择 Cloudflare，安装包内置 cloudflared 2026.12.2。所选服务商提供临时域名、网页和 HTTPS 转发，能看到连接信息。中转的画面、输入和设备状态另行加密。请在信任该服务并接受其条款时使用，不要转发二维码。
+- 临时入口默认关闭。使用 [Tunnelmole](https://tunnelmole.com/docs/)。服务商提供临时域名、网页和 HTTPS 转发，能看到连接信息。中转的画面、输入和设备状态另行加密。请在信任该服务并接受其条款时使用，不要转发二维码。
 - 入口不提供管理设置、配对、会话文本或直接审批接口。屏幕内容可能包含敏感信息，请核对原机共享范围。
-- 两条临时线路均依赖第三方服务，没有持续可用性保证。管理电脑连接 Tunnelmole 使用 TCP 8083，[Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) 使用 TCP 7844。切换服务需重新同意。WebRTC 无法直连时自动回退到加密 JPEG，跨网速度受线路影响。普通局域网和 Tailscale 仍可选择。
+- 临时线路依赖第三方服务，没有持续可用性保证。管理电脑连接 Tunnelmole 使用 TCP 8083。WebRTC 无法直连时自动回退到加密 JPEG，跨网速度受线路影响。一次同机浏览器经公网服务验证中，合成画面的读取耗时约 1.6 至 3.8 秒，不代表实际手机延迟。普通局域网和 Tailscale 仍可选择。
 - Windows 安装包无发行商签名，Mac 应用使用本地临时签名，安装包未经 Developer ID 签名和公证。
 
-[操作说明](https://github.com/hxmsuper/MultiWork/blob/v0.13.0-alpha.1/docs/PAIRING.md) · [测试范围](https://github.com/hxmsuper/MultiWork/blob/v0.13.0-alpha.1/docs/VALIDATION.md) · [cloudflared](https://github.com/cloudflare/cloudflared/tree/2026.12.2) · [HAPI](https://github.com/tiann/hapi/tree/v0.37.4) · [RustDesk](https://github.com/rustdesk/rustdesk/tree/1.5.5) · [Node.js](https://github.com/nodejs/node/tree/v22.24.0)
+[操作说明](https://github.com/hxmsuper/MultiWork/blob/v0.13.0-alpha.1/docs/PAIRING.md) · [测试范围](https://github.com/hxmsuper/MultiWork/blob/v0.13.0-alpha.1/docs/VALIDATION.md) · [HAPI](https://github.com/tiann/hapi/tree/v0.37.4) · [RustDesk](https://github.com/rustdesk/rustdesk/tree/1.5.5) · [Node.js](https://github.com/nodejs/node/tree/v22.24.0)

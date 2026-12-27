@@ -1,4 +1,3 @@
-import { bundleTunnel } from "./tunnel.mjs";
 import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -51,7 +50,6 @@ execFileSync("tar", [
 ]);
 chmodSync(join(root, node), 0o755);
 const licenses = [
-  bundleTunnel(root, mac),
   execFileSync("tar", ["-xOf", archive, prefix + "/LICENSE"], {
     maxBuffer: 8 * 1024 * 1024,
     encoding: "utf8",

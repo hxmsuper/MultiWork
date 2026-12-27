@@ -1,5 +1,4 @@
-import { relay } from "./relay.ts";
-import { internetAvailable, connect, type Connector } from "./tunnel.ts";
+import { relay, type Connector } from "./relay.ts";
 import { internetWall } from "./internet.ts";
 import { installed, tailnet } from "./tailnet.ts";
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
@@ -168,12 +167,6 @@ export async function openWall(
             origin,
             tailnet: !!trusted,
             internet: !!connector,
-            provider:
-              connector === relay
-                ? "Tunnelmole"
-                : connector
-                  ? "Cloudflare"
-                  : undefined,
             fingerprint: tls?.fingerprint,
             expires,
             approved,
@@ -204,7 +197,7 @@ export function mobileAccess(
   const info = () => ({
     tailnet: installed,
     internet: true,
-    cloudflare: internetAvailable(),
+
     addresses: addresses(),
     viewer: viewer?.info(),
   });
@@ -230,8 +223,7 @@ export function mobileAccess(
       } else if (
         action === "internet" &&
         req.body.consent === true &&
-        (req.body.provider === "Tunnelmole" ||
-          (req.body.provider === "Cloudflare" && internetAvailable())) &&
+        req.body.provider === "Tunnelmole" &&
         !viewer?.info()
       ) {
         viewer = await openWall(
@@ -241,7 +233,7 @@ export function mobileAccess(
           folder,
           0,
           undefined,
-          req.body.provider === "Tunnelmole" ? relay : connect,
+          relay,
         );
       } else if (action === "tailnet" && installed && !viewer?.info()) {
         const tls = await tailnet();

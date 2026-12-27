@@ -1,9 +1,9 @@
 import { gzipSync } from "node:zlib";
-import { relay } from "./relay.ts";
+
 import Fastify, { type FastifyInstance } from "fastify";
 import { z } from "zod";
 import { seal, unseal } from "../../packages/contracts/mobile.ts";
-import type { Connector } from "./tunnel.ts";
+import type { Connector } from "./relay.ts";
 
 const message = z
   .object({
@@ -120,14 +120,8 @@ export async function internetWall(
     );
   });
   try {
-    const useRelay = connector === relay;
-    const port = useRelay
-      ? 0
-      : Number(new URL(await edge.listen({ host: "127.0.0.1", port: 0 })).port);
-    const remote = await connector(port, signal, stop, edge);
-    const valid = useRelay
-      ? /^https:\/\/[a-z0-9-]{1,63}\.tunnelmole\.(net|com)$/
-      : /^https:\/\/[a-z0-9-]{1,63}\.trycloudflare\.com$/;
+    const remote = await connector(edge, signal, stop);
+    const valid = /^https:\/\/[a-z0-9-]{1,63}\.tunnelmole\.(net|com)$/;
     if (signal.aborted || !valid.test(remote)) throw Error("No trusted URL");
     origin = remote;
     return origin;

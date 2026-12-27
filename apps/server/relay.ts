@@ -1,7 +1,12 @@
 import { randomBytes } from "node:crypto";
 import WebSocket from "ws";
 import { z } from "zod";
-import type { Connector } from "./tunnel.ts";
+import type { FastifyInstance } from "fastify";
+export type Connector = (
+  edge: FastifyInstance,
+  signal: AbortSignal,
+  onLost: () => void,
+) => Promise<string>;
 
 // Restricted adapter for the open Tunnelmole HTTP protocol. It dispatches only
 // four viewer routes in memory. It has no destination address or port option.
@@ -13,8 +18,8 @@ const incoming = z.object({
   body: z.string().max(95000).optional(),
 });
 
-export const relay: Connector = async (_port, signal, onLost, edge) => {
-  if (!edge || signal.aborted) throw Error("Unavailable");
+export const relay: Connector = async (edge, signal, onLost) => {
+  if (signal.aborted) throw Error("Unavailable");
   const socket = new WebSocket("wss://service.tunnelmole.com:8083", {
     handshakeTimeout: 15000,
     maxPayload: 128000,
@@ -98,7 +103,7 @@ export const relay: Connector = async (_port, signal, onLost, edge) => {
       }
       if (h.host !== host || h["x-forwarded-proto"] !== "https")
         return send(403);
-      const reply = await edge!.inject({
+      const reply = await edge.inject({
         method: get ? "GET" : "POST",
         url,
         headers: { ...h, "content-type": "text/plain" },

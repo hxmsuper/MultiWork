@@ -1,74 +1,52 @@
-import { relay } from "../apps/server/relay.ts";
+import { relay, type Connector } from "../apps/server/relay.ts";
 // Public smoke test is opt-in. Only synthetic data and an in-memory input sink are registered.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { request } from "node:http";
 import { setTimeout as pause } from "node:timers/promises";
-import { resolve } from "node:path";
-import Fastify from "fastify";
+import Fastify, { type FastifyInstance } from "fastify";
 import { chromium } from "playwright-core";
 import { openWall } from "../apps/server/mobile.ts";
-import { connect, type Connector } from "../apps/server/tunnel.ts";
 import { desktop } from "../apps/server/desktop.ts";
 import { seal, unseal } from "../packages/contracts/mobile.ts";
-import { companionPath } from "./companion-path.ts";
 
 const external = process.argv.includes("--external");
-process.env.MW_COMPANION_EXE = resolve(process.env.MW_GUI_EXE || companionPath);
-let port = 0,
-  lost = () => {},
+let edge: FastifyInstance;
+let lost = () => {},
   aborted = false;
-const host = "synthetic-view.trycloudflare.com",
+const host = "synthetic-view.tunnelmole.net",
   origin = "https://" + host;
 const simulated: Connector = async (p, signal, stop) => {
-  port = p;
+  edge = p;
   lost = stop;
   signal.addEventListener("abort", () => {
     aborted = true;
   });
   return origin;
 };
-function forward(
+async function forward(
   path: string,
   body?: string,
   headers: Record<string, string> = {},
 ) {
-  return new Promise<{
-    status: number;
-    headers: Record<string, string>;
-    body: Buffer;
-  }>((ok, fail) => {
-    const r = request(
-      {
-        hostname: "127.0.0.1",
-        port,
-        path,
-        method: body === undefined ? "GET" : "POST",
-        headers: {
-          host,
-          origin,
-          "x-forwarded-proto": "https",
-          "content-type": "text/plain",
-          ...headers,
-        },
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on("data", (c) => chunks.push(c));
-        res.on("end", () =>
-          ok({
-            status: res.statusCode!,
-            headers: Object.fromEntries(
-              Object.entries(res.headers).map(([k, v]) => [k, String(v)]),
-            ),
-            body: Buffer.concat(chunks),
-          }),
-        );
-      },
-    );
-    r.on("error", fail);
-    r.end(body);
+  const result = await edge.inject({
+    url: path,
+    method: body === undefined ? "GET" : "POST",
+    headers: {
+      host,
+      origin,
+      "x-forwarded-proto": "https",
+      "content-type": "text/plain",
+      ...headers,
+    },
+    payload: body,
   });
+  return {
+    status: result.statusCode,
+    headers: Object.fromEntries(
+      Object.entries(result.headers).map(([k, v]) => [k, String(v)]),
+    ),
+    body: result.rawPayload,
+  };
 }
 const server = Fastify(),
   peer = randomUUID(),
@@ -110,11 +88,7 @@ const guest = () =>
     "",
     0,
     undefined,
-    external
-      ? process.argv.includes("--cloudflare")
-        ? connect
-        : relay
-      : simulated,
+    external ? relay : simulated,
   );
 const browser = await chromium.launch({
   channel: process.platform === "win32" ? "msedge" : "chrome",

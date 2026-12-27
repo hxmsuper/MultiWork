@@ -131,10 +131,6 @@ jobs:
           node --import tsx tests/gui.ts
           node --import tsx tests/wall.ts
           node --import tsx tests/internet.ts
-      - name: Verify optional Cloudflare HTTPS with a synthetic screen only
-        if: github.repository == 'hxmsuper/MultiWork' && github.event_name == 'push' && github.ref_type == 'branch' && endsWith(github.ref_name, '-public-smoke')
-        timeout-minutes: 4
-        run: node --import tsx tests/internet.ts --external --cloudflare
       - uses: actions/upload-artifact@v6
         id: package
         with:

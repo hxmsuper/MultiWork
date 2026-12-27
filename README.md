@@ -32,7 +32,7 @@ MultiWork 是一个开源、可自托管的项目。控制端和执行端是两�
 
 升级图形管理端后，打开「手机、平板或其他电脑访问同屏」，同意本次使用 Tunnelmole 临时入口，点「生成跨网二维码」。在手机或平板用系统相机扫码，浏览器打开后核对 6 位确认码，在管理电脑允许访问。手机可使用移动网络，无需安装 Tailscale、导入证书或设置路由器。每台电脑只允许一个查看者，原机仍需分别授权屏幕共享和控制。
 
-[跨网入口](docs/PAIRING.md#手机平板和其他电脑)默认关闭，默认使用 [Tunnelmole](https://tunnelmole.com/docs/)，可选 [Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)，仅供临时测试。网页和 HTTPS 转发依赖所选服务商，服务不可用时仍可选普通局域网或已有的 Tailscale 网络。
+[跨网入口](docs/PAIRING.md#手机平板和其他电脑)默认关闭，使用 [Tunnelmole](https://tunnelmole.com/docs/)，仅供临时测试。网页和 HTTPS 转发依赖服务商，服务不可用时仍可选普通局域网或已有的 Tailscale 网络。
 
 ## 自托管与高级接入
 

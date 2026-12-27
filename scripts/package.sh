@@ -10,7 +10,7 @@ bin="$app/MacOS"
 mkdir -p "$bin" "$app/Resources"
 node scripts/bundle.mjs osx-arm64 "$bin"
 node scripts/gui.mjs osx-arm64
-cp artifacts/osx-arm64/{MultiWork,node,hapi,cloudflared} "$bin/"
+cp artifacts/osx-arm64/{MultiWork,node,hapi} "$bin/"
 cp -R artifacts/osx-arm64/{NOTICES.txt,RUNTIME-NOTICES.txt,LICENSE,desktop.cjs,apps,dist} "$app/Resources/"
 cat > "$app/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

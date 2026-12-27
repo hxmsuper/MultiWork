@@ -6,13 +6,11 @@ import type { Snapshot } from "../../packages/contracts/index.ts";
 import { ScreenWall, useWall } from "./wall.tsx";
 type Info = {
   internet: boolean;
-  cloudflare: boolean;
   addresses: string[];
   tailnet: boolean;
   viewer?: {
     tailnet: boolean;
     internet: boolean;
-    provider?: string;
     qr?: string;
     origin: string;
     expires: number;
@@ -42,7 +40,7 @@ export function MobileAccess() {
   const [error, warn] = useState("");
   const [busy, wait] = useState(false);
   const [starting, progress] = useState(false);
-  const [provider, via] = useState("Tunnelmole");
+
   const [consent, agree] = useState(false);
   async function update(data?: object) {
     const external = data && "action" in data && data.action === "internet";
@@ -56,7 +54,7 @@ export function MobileAccess() {
     } catch {
       warn(
         external
-          ? "跨网入口启动失败，已关闭。请检查网络，或切换临时入口服务。"
+          ? "跨网入口启动失败，已关闭。请检查网络，或使用私网入口。"
           : data && "action" in data && data.action === "tailnet"
             ? "请检查 Tailscale 登录状态、MagicDNS、HTTPS 证书权限和端口 4182。"
             : "无法开启或更新入口，请检查网络、端口 4182 和确认码。",
@@ -86,7 +84,7 @@ export function MobileAccess() {
       {v ? (
         <>
           <p>
-            {v.internet ? v.provider + " 跨网访问已开启 · " : "访问地址 "}
+            {v.internet ? "Tunnelmole 跨网访问已开启 · " : "访问地址 "}
             <b>{v.origin}</b> · {new Date(v.expires).toLocaleTimeString()}{" "}
             前有效
           </p>
@@ -173,37 +171,17 @@ export function MobileAccess() {
             <div className="internetOption">
               <b>跨网扫码 · 测试版</b>
               <p>
-                手机使用移动网络也能连接，无需安装应用或配置证书。仅在信任所选服务时开启。服务商提供网页与
-                HTTPS 转发，可见地址和流量信息。画面和输入另行加密。
+                手机使用移动网络也能连接，无需安装应用或配置证书。仅在信任
+                Tunnelmole时开启。服务商提供网页与 HTTPS
+                转发，可见地址和流量信息。画面和输入另行加密。
               </p>
-              <label>
-                临时入口服务
-                <select
-                  disabled={busy}
-                  value={provider}
-                  onChange={(e) => {
-                    via(e.target.value);
-                    agree(false);
-                  }}
-                >
-                  <option>Tunnelmole</option>
-                  {info.cloudflare && <option>Cloudflare</option>}
-                </select>
-              </label>
-              <p>
-                <a
-                  href={
-                    provider === "Cloudflare"
-                      ? "https://www.cloudflare.com/website-terms/"
-                      : "https://tunnelmole.com/docs/"
-                  }
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  {provider}{" "}
-                  {provider === "Cloudflare" ? "服务条款" : "服务说明"}
-                </a>
-              </p>
+              <a
+                href="https://tunnelmole.com/docs/"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Tunnelmole 服务说明
+              </a>
               <label>
                 <input
                   type="checkbox"
@@ -211,12 +189,16 @@ export function MobileAccess() {
                   disabled={busy}
                   onChange={(e) => agree(e.target.checked)}
                 />
-                同意本次使用 {provider} 临时入口
+                同意本次使用 Tunnelmole 临时入口
               </label>
               <button
                 disabled={!consent || busy}
                 onClick={() =>
-                  update({ action: "internet", consent, provider })
+                  update({
+                    action: "internet",
+                    consent,
+                    provider: "Tunnelmole",
+                  })
                 }
               >
                 {starting ? "正在建立安全连接…" : "生成跨网二维码"}
