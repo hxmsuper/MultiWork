@@ -199,9 +199,73 @@ add.onclick = async () => {
 };
 function disconnect(s) {
   if (!s.video) return;
+  clearInterval(s.video.pulse);
   s.video.pc.close();
   s.video.track.stop();
   s.video = undefined;
+}
+// The viewer never learns the local ticket. A short lived challenge binds
+// input to this exact channel, display and grant, even across revoke/regrant.
+function acceptInput(s, video, channel) {
+  if (channel.label !== "mw-input-v1" || video.channel || s.video !== video)
+    return channel.close();
+  video.channel = channel;
+  const screen = s.screen;
+  const leases = new Map();
+  const current = (ticket) =>
+    active === s &&
+    s.video === video &&
+    screen === s.screen &&
+    channel.readyState === "open" &&
+    ticket &&
+    ticket === s.ticket &&
+    monitor(s);
+  video.pulse = setInterval(() => {
+    const now = performance.now();
+    for (const [key, item] of leases)
+      if (now - item.at > 950 || !current(item.ticket)) leases.delete(key);
+    if (!current(s.ticket) || channel.bufferedAmount > 1024) return;
+    const lease = crypto.randomUUID();
+    leases.set(lease, { ticket: s.ticket, at: now });
+    channel.send(JSON.stringify({ lease }));
+  }, 250);
+  channel.onclose = () => clearInterval(video.pulse);
+  let busy = false;
+  channel.onmessage = async ({ data }) => {
+    if (typeof data !== "string" || data.length > 2048 || busy) return;
+    let m;
+    try {
+      m = JSON.parse(data);
+    } catch {
+      return;
+    }
+    if (!m || !Number.isSafeInteger(m.seq) || m.seq <= 0 || screen !== m.screen)
+      return;
+    const item = leases.get(m.lease);
+    if (!item || !current(item.ticket) || performance.now() - item.at > 950)
+      return;
+    busy = true;
+    let ok = false;
+    try {
+      const result = await signal("direct", s.id, undefined, m.event, {
+        rtc: { id: video.id },
+        seq: m.seq,
+      });
+      if (
+        result.event &&
+        current(item.ticket) &&
+        performance.now() - item.at < 950
+      ) {
+        await signal("input", s.id, undefined, result.event);
+        ok = true;
+      }
+    } catch {
+    } finally {
+      busy = false;
+      if (channel.readyState === "open")
+        channel.send(JSON.stringify({ seq: m.seq, ok }));
+    }
+  };
 }
 async function answer(s, video, offer) {
   const { pc, track } = video;
@@ -213,12 +277,23 @@ async function answer(s, video, offer) {
     const encoding = params.encodings[0];
     encoding.maxFramerate = video.fps;
     encoding.maxBitrate = video.fps === 60 ? 14000000 : 8000000;
+    if (video.internet) {
+      // Allow small capture-clock fluctuations around 30 Hz.
+      if (video.fps === 30) encoding.maxFramerate = 32;
+      params.degradationPreference = "maintain-framerate";
+      const { width = 1280, height = 720 } = track.getSettings();
+      encoding.scaleResolutionDownBy = Math.max(
+        1,
+        Math.sqrt((width * height) / (1280 * 720)),
+      );
+      encoding.maxBitrate = video.fps === 60 ? 6500000 : 4000000;
+    }
     await sender.setParameters(params).catch(() => {});
   }
   await pc.setLocalDescription(await pc.createAnswer());
   if (pc.iceGatheringState !== "complete")
     await new Promise((resolve) => {
-      const timeout = setTimeout(resolve, 1800);
+      const timeout = setTimeout(resolve, video.turn ? 3500 : 1800);
       pc.onicegatheringstatechange = () => {
         if (pc.iceGatheringState === "complete") {
           clearTimeout(timeout);
@@ -232,9 +307,18 @@ function syncVideo(s, rtc) {
   if (s.video && s.video.id !== rtc?.id) disconnect(s);
   if (!rtc?.offer || s.video || s.failed === rtc.id) return;
   try {
-    const pc = new RTCPeerConnection({ iceServers: [] });
+    const pc = new RTCPeerConnection({ iceServers: rtc.iceServers ?? [] });
     const track = s.items[s.screen].stream.getVideoTracks()[0].clone();
-    const video = (s.video = { id: rtc.id, fps: rtc.fps, pc, track });
+    const video = (s.video = {
+      id: rtc.id,
+      fps: rtc.fps,
+      pc,
+      track,
+      internet: !!rtc.iceServers,
+      turn: rtc.iceServers?.length > 1,
+    });
+    if (video.internet)
+      pc.ondatachannel = ({ channel }) => acceptInput(s, video, channel);
     const fail = () => {
       if (s.video === video) {
         s.failed = video.id;
@@ -347,6 +431,7 @@ start.onclick = async () => {
       if (frame)
         session.interval = Math.max(34, Math.min(650, frame.length / 750));
       state = await signal("update", session.id, frame, undefined, {
+        direct: true,
         capable: typeof RTCPeerConnection === "function",
         rtc: v && {
           id: v.id,

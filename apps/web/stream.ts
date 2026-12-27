@@ -4,8 +4,82 @@ export function receiveVideo(
   fps: 30 | 60,
   report: (s: string) => void,
   failed: () => void,
+  iceServers: RTCIceServer[] = [],
+  direct = false,
 ) {
-  const pc = new RTCPeerConnection({ iceServers: [] });
+  const pc = new RTCPeerConnection({ iceServers });
+  const wan = iceServers.length > 0;
+  const channel = direct
+    ? pc.createDataChannel("mw-input-v1", {
+        ordered: true,
+        maxPacketLifeTime: 600,
+      })
+    : undefined;
+  let lease = "",
+    received = 0,
+    seq = 0,
+    route = "";
+  let pending: { finish: (ok: boolean) => void } | undefined;
+  if (channel) {
+    channel.onclose = () => pending?.finish(false);
+    channel.onmessage = ({ data }) => {
+      if (typeof data !== "string" || data.length > 256) return;
+      try {
+        const m = JSON.parse(data);
+        if (typeof m.lease === "string") {
+          lease = m.lease;
+          received = performance.now();
+        } else if (m.seq === seq) pending?.finish(m.ok === true);
+      } catch {}
+    };
+  }
+  function input(event: object, screen: number) {
+    if (!request.live || !channel || channel.readyState === "closed") return;
+    if (
+      closed ||
+      pending ||
+      !lease ||
+      channel.readyState !== "open" ||
+      performance.now() - received > 700 ||
+      channel.bufferedAmount > 2048
+    )
+      return Promise.resolve(false);
+    return new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => finish(false), 1200);
+      function finish(ok: boolean) {
+        clearTimeout(timer);
+        pending = undefined;
+        resolve(ok);
+      }
+      pending = { finish };
+      try {
+        channel.send(JSON.stringify({ seq: ++seq, screen, event, lease }));
+      } catch {
+        finish(false);
+      }
+    });
+  }
+  async function measure() {
+    const stats = await pc.getStats();
+    stats.forEach((item) => {
+      if (item.type !== "transport" || !item.selectedCandidatePairId) return;
+      const pair = stats.get(item.selectedCandidatePairId);
+      if (!pair) return;
+      const relay = [pair.localCandidateId, pair.remoteCandidateId].some(
+        (id) => stats.get(id)?.candidateType === "relay",
+      );
+      route = relay ? " · 中继" : " · 直连";
+      if (typeof pair.currentRoundTripTime === "number")
+        route +=
+          " · RTT " + Math.round(pair.currentRoundTripTime * 1000) + " ms";
+      if (
+        channel?.readyState === "open" &&
+        performance.now() - received < 700 &&
+        lease
+      )
+        route += " · 快速控制";
+    });
+  }
   const request = {
     id: crypto.randomUUID(),
     fps,
@@ -18,7 +92,7 @@ export function receiveVideo(
     frames = 0,
     last = performance.now(),
     progress = last;
-  const timeout = setTimeout(fail, 9000);
+  const timeout = setTimeout(fail, wan ? 28000 : 9000);
   const clock = setInterval(() => {
     if (!request.live) return;
     const now = performance.now();
@@ -27,10 +101,12 @@ export function receiveVideo(
     const visible = quality.totalVideoFrames - quality.droppedVideoFrames;
     if (visible > frames) progress = now;
     if (now - progress > 4500) return fail();
+    if (wan) void measure().catch(() => {});
     report(
       "WebRTC · " +
         Math.max(0, Math.round(((visible - frames) * 1000) / (now - last))) +
-        " 帧/秒",
+        " 帧/秒" +
+        route,
     );
     last = now;
     frames = visible;
@@ -40,6 +116,7 @@ export function receiveVideo(
     closed = true;
     clearTimeout(timeout);
     clearInterval(clock);
+    pending?.finish(false);
     pc.close();
     video.onplaying = null;
     video.srcObject = null;
@@ -79,7 +156,7 @@ export function receiveVideo(
     await pc.setLocalDescription(await pc.createOffer());
     if (pc.iceGatheringState !== "complete")
       await new Promise<void>((resolve) => {
-        const t = setTimeout(resolve, 1800);
+        const t = setTimeout(resolve, iceServers.length > 1 ? 3500 : 1800);
         pc.onicegatheringstatechange = () => {
           if (pc.iceGatheringState === "complete") {
             clearTimeout(t);
@@ -92,6 +169,7 @@ export function receiveVideo(
   void offer().catch(fail);
   return {
     close,
+    input,
     request: () =>
       !closed && (request.offer || acknowledged) ? request : undefined,
     update(result?: { id: string; answer?: string }) {

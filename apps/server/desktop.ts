@@ -1,5 +1,28 @@
+import { createHmac, randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+
+// Only offered on approved internet walls. The coturn REST secret stays on the manager.
+function validTurn(url: string) {
+  const match =
+    /^turns?:[a-zA-Z0-9.-]{1,253}:(\d{1,5})(\?transport=(udp|tcp))?$/.exec(url);
+  return !!match && Number(match[1]) > 0 && Number(match[1]) <= 65535;
+}
+function internetIce(): RTCIceServer[] {
+  const servers: RTCIceServer[] = [{ urls: "stun:stun.cloudflare.com:3478" }];
+  const urls = process.env.MULTIWORK_TURN_URLS?.split(",").map((v) => v.trim());
+  const secret = process.env.MULTIWORK_TURN_SECRET;
+  if (secret && urls?.length && urls.length <= 4 && urls.every(validTurn)) {
+    const username =
+      String(Math.floor(Date.now() / 1000) + 1800) + ":" + randomUUID();
+    servers.push({
+      urls,
+      username,
+      credential: createHmac("sha1", secret).update(username).digest("base64"),
+    });
+  }
+  return servers;
+}
 
 // Volatile, single viewer. Each grant belongs to the current local sharing page.
 const slot = z.number().int().min(0).max(7);
@@ -66,7 +89,10 @@ const input = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("enter") }).strict(),
   z.object({ kind: z.literal("backspace") }).strict(),
 ]);
-// Only one video transceiver. Descriptions live in the current share, never in snapshots.
+function hasInput(sdp: string) {
+  return /^m=application \d+ UDP\/DTLS\/SCTP webrtc-datachannel\r?$/m.test(sdp);
+}
+// Only one video transceiver and an optional SCTP data channel. Descriptions live in the current share, never in snapshots.
 function description(direction: "recvonly" | "sendonly") {
   return z
     .string()
@@ -74,7 +100,7 @@ function description(direction: "recvonly" | "sendonly") {
     .startsWith("v=0")
     .refine(
       (sdp) =>
-        (sdp.match(/^m=/gm) ?? []).length === 1 &&
+        (sdp.match(/^m=/gm) ?? []).length === (hasInput(sdp) ? 2 : 1) &&
         /^m=video \d+ UDP\/TLS\/RTP\/SAVPF /m.test(sdp) &&
         sdp.split(/\r?\n/).includes("a=" + direction),
     );
@@ -91,7 +117,8 @@ type Share = {
   fast?: boolean;
   internet?: boolean;
   capable?: boolean;
-  rtc?: z.infer<typeof offer> & { answer?: string };
+  direct?: boolean;
+  rtc?: z.infer<typeof offer> & { answer?: string; seq?: number };
   wake?: () => void;
   id: string;
   sourceAt: number;
@@ -111,9 +138,12 @@ type Share = {
   pending?: { at: number; event: z.infer<typeof input> };
 };
 const request = z.object({
-  action: z.enum(["start", "update", "stop", "wait"]),
+  action: z.enum(["start", "update", "stop", "wait", "direct"]),
   id: z.string().uuid(),
   capable: z.boolean().optional(),
+  direct: z.boolean().optional(),
+  event: input.optional(),
+  seq: z.number().int().positive().optional(),
   rtc: z
     .object({
       id: z.string().uuid(),
@@ -186,6 +216,38 @@ export function desktop(
       return { ok: true };
     }
     if (m.screen >= m.count) return res.code(400).send();
+    // RTC data arrives at the helper. Check the current viewer and local grant
+    // here before returning a validated event once, never queue a second copy.
+    if (m.action === "direct") {
+      const rtc = s.rtc;
+      if (
+        !s.internet ||
+        !s.direct ||
+        !s.viewer ||
+        !s.grant ||
+        s.grant !== m.grant ||
+        !m.event ||
+        s.profile !== "focus" ||
+        !rtc?.answer ||
+        !hasInput(rtc.answer) ||
+        !rtc.offer ||
+        !hasInput(rtc.offer) ||
+        rtc.id !== m.rtc?.id ||
+        (m.event.kind === "thread" && !selected(peer, m.event.id))
+      )
+        return res.code(403).send();
+      if (
+        s.target !== undefined ||
+        s.screen !== m.screen ||
+        s.pending ||
+        Date.now() - (s.frameAt ?? 0) > 1800 ||
+        !m.seq ||
+        m.seq <= (rtc.seq ?? 0)
+      )
+        return res.code(409).send();
+      rtc.seq = m.seq;
+      return { event: m.event };
+    }
     if (m.action === "wait") {
       if (
         !s.grant ||
@@ -218,6 +280,7 @@ export function desktop(
     }
     s.sourceAt = Date.now();
     s.capable = !!m.capable;
+    s.direct = !!m.direct;
     if (!s.capable) s.rtc = undefined;
     s.count = m.count;
     if (s.target !== undefined && m.screen !== s.target)
@@ -276,6 +339,7 @@ export function desktop(
         id: rtc.id,
         fps: rtc.fps,
         offer: matching ? undefined : rtc.offer,
+        iceServers: s.internet && !matching ? internetIce() : undefined,
         live: streaming,
         answered: !!rtc.answer,
       },
@@ -303,6 +367,8 @@ export function desktop(
         const data = viewer.safeParse(req.body);
         if (!data.success) return res.code(400).send();
         const m = data.data;
+        if (m.rtc?.offer && hasInput(m.rtc.offer) && (!internet || !s.direct))
+          return res.code(400).send();
         if (s.viewer && (m.viewer !== s.viewer || s.owner !== owner))
           return res.code(409).send();
         if (m.action === "switch") {
@@ -385,7 +451,14 @@ export function desktop(
         s.internet = internet;
         s.fast =
           !!m.fast && s.profile === "focus" && !s.rtc && s.target === undefined;
-        if (internet && s.grant && s.frame && m.revision !== s.revision) {
+        const skipStill = internet && s.rtc?.live && !!s.rtc.answer;
+        if (
+          internet &&
+          !skipStill &&
+          s.grant &&
+          s.frame &&
+          m.revision !== s.revision
+        ) {
           s.delivered = [
             { revision: s.revision, at: s.frameAt ?? 0 },
             ...(s.delivered ?? []).slice(0, 5),
@@ -398,6 +471,11 @@ export function desktop(
           ...(s.capable && s.target === undefined
             ? {
                 capable: true,
+                iceServers:
+                  internet && !s.rtc && m.profile === "focus"
+                    ? internetIce()
+                    : undefined,
+                direct: internet && s.direct,
                 rtc: s.rtc && {
                   id: s.rtc.id,
                   answer: m.rtc?.live ? undefined : s.rtc.answer,
@@ -409,7 +487,7 @@ export function desktop(
           control: !!s.grant && Date.now() - (s.frameAt ?? 0) < 1800,
           stale: !!s.frame && Date.now() - (s.frameAt ?? 0) > 3500,
           revision: s.revision,
-          frame: m.revision === s.revision ? undefined : s.frame,
+          frame: skipStill || m.revision === s.revision ? undefined : s.frame,
         };
       },
     );

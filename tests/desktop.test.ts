@@ -644,3 +644,125 @@ test("跨网快速回退只为最近实际送达的画面接受延迟点击", as
     await mobile.close();
   }
 });
+
+test("跨网控制只接受当前连接、屏幕与许可，回退不重复投递，TURN 密钥留在管理端", async () => {
+  const { desktop } = await import("../apps/server/desktop.ts");
+  const { default: Fastify } = await import("fastify");
+  const app = Fastify(),
+    mobile = Fastify();
+  const shares = desktop(
+    app,
+    () => "test",
+    () => {},
+    () => false,
+  );
+  shares.register(mobile, "mobile", true);
+  const id = randomUUID(),
+    viewer = randomUUID(),
+    grant = randomUUID(),
+    cid = randomUUID();
+  const source = (payload: object) =>
+    app.inject({
+      method: "POST",
+      url: "/agent/share",
+      payload: { id, count: 2, ...payload },
+    });
+  const view = (payload: object = {}, server = mobile) =>
+    server.inject({
+      method: "POST",
+      url: "/api/v1/desktop/test",
+      payload: { viewer, revision: 0, action: "read", ...payload },
+    });
+  const desc = (direction: string) =>
+    "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=" +
+    direction +
+    "\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n";
+  const rtc = { id: cid, offer: desc("recvonly"), live: false, fps: 30 };
+  const frame = "/9j/AA==";
+  const update = {
+    action: "update",
+    capable: true,
+    direct: true,
+    grant,
+    frame,
+  };
+  const msg = {
+    action: "direct",
+    grant,
+    rtc: { id: cid },
+    seq: 1,
+    event: { kind: "tap", x: 0, y: 1 },
+  };
+  const secret = randomUUID(),
+    env = process.env;
+  const previous = {
+    MULTIWORK_TURN_URLS: env.MULTIWORK_TURN_URLS,
+    MULTIWORK_TURN_SECRET: env.MULTIWORK_TURN_SECRET,
+  };
+  try {
+    env.MULTIWORK_TURN_URLS =
+      "turn:example.test:3478,turns:example.test:5349?transport=tcp";
+    env.MULTIWORK_TURN_SECRET = secret;
+    await source({ action: "start" });
+    assert.equal((await view({ rtc }, app)).statusCode, 400);
+    await view();
+    await source(update);
+    const config = await view();
+    assert.equal(config.json().iceServers.length, 2);
+    assert.ok(!config.body.includes(secret));
+    assert.equal(
+      (
+        await view({
+          rtc: { ...rtc, offer: rtc.offer + "m=audio 9 RTP/AVP 0" },
+        })
+      ).statusCode,
+      400,
+    );
+    await view({ rtc });
+    const answer = (await source(update)).json().rtc;
+    assert.notEqual(
+      answer.iceServers[1].username,
+      config.json().iceServers[1].username,
+    );
+    assert.equal((await source(msg)).statusCode, 403);
+    const answered = { ...update, rtc: { id: cid, answer: desc("sendonly") } };
+    await source(answered);
+    assert.equal(
+      (await view({ rtc: { ...rtc, live: true } })).json().frame,
+      undefined,
+    );
+    for (const bad of [
+      { grant: randomUUID() },
+      { rtc: { id: randomUUID() } },
+      { event: { kind: "thread", id: randomUUID() } },
+    ])
+      assert.equal((await source({ ...msg, ...bad })).statusCode, 403);
+    assert.equal((await source({ ...msg, screen: 1 })).statusCode, 409);
+    assert.equal(
+      (await source({ ...msg, event: { ...msg.event, x: 2 } })).statusCode,
+      400,
+    );
+    assert.deepEqual((await source(msg)).json().event, msg.event);
+    assert.equal((await source(msg)).statusCode, 409);
+    assert.equal(
+      (await source({ ...answered, grant: undefined })).json().event,
+      undefined,
+    );
+    assert.equal((await source({ ...msg, seq: 2 })).statusCode, 403);
+    await source(answered);
+    assert.equal((await view()).json().frame, frame);
+    assert.equal((await source({ ...msg, seq: 2 })).statusCode, 403);
+    await view({ rtc });
+    await source(answered);
+    await view({ action: "switch", screen: 1 });
+    assert.equal((await source(msg)).statusCode, 403);
+    shares.release("mobile");
+    assert.equal((await source(msg)).statusCode, 410);
+  } finally {
+    for (const [key, value] of Object.entries(previous))
+      if (value === undefined) delete env[key];
+      else env[key] = value;
+    await app.close();
+    await mobile.close();
+  }
+});

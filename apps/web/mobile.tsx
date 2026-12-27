@@ -30,7 +30,7 @@ async function request(path: string, body?: unknown) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
         }
-      : { signal: AbortSignal.timeout(5000) },
+      : { signal: AbortSignal.timeout(internet ? 8500 : 5000) },
   );
   if (!r.ok) throw Error(String(r.status));
   return r.json();
@@ -172,8 +172,10 @@ export function MobileAccess() {
               <b>跨网扫码 · 测试版</b>
               <p>
                 手机使用移动网络也能连接，无需安装应用或配置证书。仅在信任
-                Tunnelmole时开启。服务商提供网页与 HTTPS
-                转发，可见地址和流量信息。画面和输入另行加密。
+                Tunnelmole 时开启。服务商提供网页与 HTTPS
+                转发，可见地址和流量信息。画面和输入另行加密。视频直连会向对端和
+                Cloudflare STUN 服务透露网络地址，配置了 TURN
+                时也可能使用该中继。
               </p>
               <a
                 href="https://tunnelmole.com/docs/"

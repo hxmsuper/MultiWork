@@ -1,4 +1,4 @@
-import { wallFetch } from "./connection.ts";
+import { internet, wallFetch } from "./connection.ts";
 import { receiveVideo } from "./stream.ts";
 import { useEffect, useRef, useState, useLayoutEffect } from "react";
 export function Desktop({
@@ -142,6 +142,13 @@ export function Desktop({
       report("");
     };
     function failed() {
+      // The last still may predate the live video. Wait for a new read before accepting clicks.
+      if (internet) {
+        cancel();
+        ready.current = false;
+        enable(false);
+        revision = 0;
+      }
       fallback = true;
       stream = undefined;
       report("已回退 JPEG");
@@ -167,7 +174,7 @@ export function Desktop({
           event,
           screen: target,
         }),
-        signal: AbortSignal.timeout(5500),
+        signal: AbortSignal.timeout(internet ? 8500 : 5500),
         keepalive: action === "stop",
       });
       if (!r.ok) throw Error(String(r.status));
@@ -186,6 +193,12 @@ export function Desktop({
     send.current = async (event) => {
       if (closed || !ready.current || mode.current !== "focus") return false;
       try {
+        const sent = stream?.input(event, slot);
+        if (sent) {
+          if (!(await sent)) throw Error("unconfirmed");
+          notice("原机已接收");
+          return true;
+        }
         await signal("input", event);
         notice("已排队，请核对画面");
         return true;
@@ -224,7 +237,12 @@ export function Desktop({
       reading = true;
       try {
         const requested = mode.current;
+        const before = stream;
         const result = await signal("read");
+        if (internet && before && before !== stream && !closed) {
+          timer = window.setTimeout(read, 0);
+          return;
+        }
         if (closed) return;
         if (requested !== mode.current) {
           timer = window.setTimeout(read, 0);
@@ -244,6 +262,14 @@ export function Desktop({
           reset.current();
         slot = result.screen ?? 0;
         display(slot);
+        if (
+          internet &&
+          result.direct &&
+          result.control &&
+          !ready.current &&
+          requested === "focus"
+        )
+          toggle(true);
         ready.current = result.control && requested === "focus";
         enable(ready.current);
         set(
@@ -268,7 +294,7 @@ export function Desktop({
         if (requested === "focus") {
           if (!desired.current || !result.capable || result.stale)
             report("JPEG");
-          else if (!fallback && video.current && revision) {
+          else if (!fallback && video.current && (internet || revision)) {
             if (!stream) {
               report("连接视频中…");
               try {
@@ -277,6 +303,8 @@ export function Desktop({
                   desired.current,
                   report,
                   failed,
+                  result.iceServers,
+                  result.direct,
                 );
               } catch {
                 failed();
@@ -390,8 +418,8 @@ export function Desktop({
           )}
         </div>
       )}
-      {frame && (
-        <div className="videoSurface">
+      <div className="videoSurface" hidden={!frame}>
+        {frame && (
           <img
             alt="远程共享画面"
             src={frame}
@@ -429,16 +457,16 @@ export function Desktop({
               });
             }}
           />
-          <video
-            hidden
-            ref={video}
-            muted
-            autoPlay
-            playsInline
-            aria-hidden="true"
-          />
-        </div>
-      )}
+        )}
+        <video
+          hidden
+          ref={video}
+          muted
+          autoPlay
+          playsInline
+          aria-hidden="true"
+        />
+      </div>
       {control && frame && (
         <div className="actions">
           <input

@@ -41,7 +41,7 @@ sealed class Share : IAsyncDisposable
                 await response.WriteAsync("""
                 <!DOCTYPE html><html lang="zh"><meta charset="utf-8"><title>MultiWork · 屏幕授权</title>
                 <style>body{font:16px system-ui;background:#edf1f8;color:#18233a;max-width:680px;margin:10vh auto;padding:24px}button{padding:14px;border:0;border-radius:8px;background:#3646ac;color:white;font-size:16px}button:disabled{opacity:.4}video{width:100%;margin-top:18px}#stop{background:#ac2639}</style>
-                <h1>共享一个窗口或屏幕</h1><p>授权后，已配对的工作台通过 HTTPS 接收并暂存最新画面，限一个登录窗口查看，停止即清除。请确认所选范围。默认只读。共享整个屏幕后，可授权查看者点击、拖动、滚动、输入、使用快捷键并定位已选 Codex 会话。请核对每个画面对应的显示器，授权可操作整台电脑。仅授权可信人员。Mac 需要辅助功能权限。关闭本页或点击停止即可结束。</p>
+                <h1>共享一个窗口或屏幕</h1><p>授权后，已配对的工作台通过 HTTPS 接收并暂存最新画面，限一个登录窗口查看，停止即清除。请确认所选范围。跨网视频会向查看者和 Cloudflare STUN 服务透露网络地址，可能经管理端指定的 TURN 中继。默认只读。共享整个屏幕后，可授权查看者点击、拖动、滚动、输入、使用快捷键并定位已选 Codex 会话。请核对每个画面对应的显示器，授权可操作整台电脑。仅授权可信人员。Mac 需要辅助功能权限。关闭本页或点击停止即可结束。</p>
                 <button id="start">选择要共享的画面</button> <button id="stop" disabled>停止共享</button><p id="status" role="status">尚未共享</p>
                 <button id="grant" disabled>允许控制 10 分钟</button> <button id="deny" disabled>撤销控制</button>
                 <button id="add" disabled>添加屏幕</button><div id="sources"></div><script src="/share.js"></script></html>

@@ -180,7 +180,7 @@ sealed class LiveThread : IDisposable
             if (!string.IsNullOrEmpty(token) && Environment.GetEnvironmentVariable("MULTIWORK_CODEX_WS_PORT") == port.ToString()) socket.Options.SetRequestHeader("Authorization", "Bearer " + token);
             await socket.ConnectAsync(new Uri($"ws://127.0.0.1:{port}/"), deadline.Token);
         }
-        await Call("initialize", new { clientInfo = new { name = "multiwork_attached", version = "0.13.0" }, capabilities = new { experimentalApi = true } });
+        await Call("initialize", new { clientInfo = new { name = "multiwork_attached", version = "0.14.0" }, capabilities = new { experimentalApi = true } });
         await socket.SendAsync("{\"method\":\"initialized\"}"u8.ToArray(), WebSocketMessageType.Text, true, deadline.Token);
         var choices = new List<string>();
         foreach (var id in (await Loaded()).Take(32))
