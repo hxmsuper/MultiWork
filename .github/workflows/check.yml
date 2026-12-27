@@ -7,10 +7,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
@@ -18,3 +18,29 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run test:browser
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.405"
+      - run: npm ci
+      - run: dotnet publish apps/companion -c Release -r win-x64 -o artifacts/win-x64
+      - run: node scripts/notices.mjs win-x64
+      - run: node --import tsx tests/companion.ts
+      - shell: pwsh
+        run: |
+          Copy-Item LICENSE,scripts/Install.cmd artifacts/win-x64/
+          Compress-Archive -Path artifacts/win-x64/MultiWork.exe,artifacts/win-x64/NOTICES.txt,artifacts/win-x64/LICENSE,artifacts/win-x64/Install.cmd -DestinationPath artifacts/MultiWork-Windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-companion
+          path: artifacts/MultiWork-Windows-x64.zip
+          retention-days: 7

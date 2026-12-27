@@ -20,7 +20,7 @@ export function createApp(config?: Live) {
       .header("Cache-Control", "no-store")
       .header(
         "Content-Security-Policy",
-        "default-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+        "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'",
       );
     if (config) return;
     if (!/^127\.0\.0\.1(:\d+)?$|^localhost(:\d+)?$/.test(req.host))
@@ -40,6 +40,7 @@ export function createApp(config?: Live) {
       config.publicOrigin,
       publish,
       config.meshInvite,
+      () => state.mesh?.nodes.map((n) => n.id) ?? [],
     );
     watch(app, config, publish);
   }

@@ -1,0 +1,352 @@
+import { createApp } from "../apps/server/app.ts";
+import { gateway } from "../apps/server/lan.ts";
+import { hapi } from "../packages/connectors/hapi.ts";
+import { chromium } from "playwright-core";
+import {
+  mkdtempSync,
+  writeFileSync,
+  mkdirSync,
+  existsSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
+import { join, resolve } from "node:path";
+import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import { createServer, type ServerResponse } from "node:http";
+import { WebSocket } from "ws";
+import { setTimeout as wait } from "node:timers/promises";
+import { randomUUID, randomBytes } from "node:crypto";
+import assert from "node:assert/strict";
+
+const dir = mkdtempSync("/private/tmp/mw-e2e-");
+const children: ChildProcess[] = [];
+const exe = process.env.MULTIWORK_HAPI_BIN!;
+assert.ok(
+  exe && existsSync(exe),
+  "Set MULTIWORK_HAPI_BIN to the macOS HAPI executable",
+);
+const work = join(dir, "work"),
+  hubHome = join(dir, "hub"),
+  home = join(dir, "codex"),
+  sock = join(dir, "engine.sock");
+for (const d of [work, hubHome, home]) mkdirSync(d, { mode: 0o700 });
+async function until(fn: () => unknown, label: string, timeout = 20000) {
+  const t = Date.now();
+  while (!(await fn())) {
+    if (Date.now() - t > timeout) throw Error("Timed out: " + label);
+    await wait(150);
+  }
+}
+let pending: ServerResponse | undefined;
+const model = createServer((req, res) => {
+  req.resume();
+  if (!req.url?.endsWith("/responses")) {
+    res.writeHead(404).end();
+    return;
+  }
+  pending = res;
+});
+function finish() {
+  assert.ok(pending);
+  const id = "resp_" + randomUUID();
+  const events = [
+    { type: "response.created", response: { id } },
+    {
+      type: "response.output_item.done",
+      item: {
+        type: "message",
+        id: "msg_" + randomUUID(),
+        role: "assistant",
+        content: [{ type: "output_text", text: "MW_TEST_PASS" }],
+      },
+    },
+    {
+      type: "response.completed",
+      response: {
+        id,
+        usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
+      },
+    },
+  ];
+  pending.writeHead(200, { "content-type": "text/event-stream" });
+  pending.end(
+    events
+      .map((e) => "event: " + e.type + "\ndata: " + JSON.stringify(e) + "\n\n")
+      .join(""),
+  );
+  pending = undefined;
+}
+async function port(server: ReturnType<typeof createServer>) {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const a = server.address();
+  assert.ok(a && typeof a === "object");
+  return a.port;
+}
+const placeholder = createServer(),
+  hubPort = await port(placeholder);
+await new Promise<void>((r) => placeholder.close(() => r()));
+const env = {
+  PATH: process.env.PATH,
+  HOME: dir,
+  LANG: "en_US.UTF-8",
+  CODEX_HOME: home,
+  HAPI_HOME: hubHome,
+  HAPI_LISTEN_HOST: "127.0.0.1",
+  HAPI_LISTEN_PORT: String(hubPort),
+  HAPI_API_URL: "http://127.0.0.1:" + hubPort,
+  HAPI_ANDROID_PUSH: "off",
+  HAPI_IOS_PUSH: "off",
+  HAPI_DISABLE_PEER_TOOLS: "1",
+  MULTIWORK_HAPI_BIN: exe,
+  MULTIWORK_CODEX_SOCKET: sock,
+  MULTIWORK_DEVICE_HOME: join(dir, "device"),
+  MULTIWORK_BROWSER_TEST: "1",
+  DOTNET_BUNDLE_EXTRACT_BASE_DIR: dir,
+};
+function child(cmd: string, args: string[]) {
+  const p = spawn(cmd, args, { cwd: work, env });
+  children.unshift(p);
+  p.on("error", () => console.error("spawn failed", cmd));
+  p.stdout.resume();
+  p.stderr.resume();
+  return p;
+}
+const browser = await chromium.launch({ channel: "chrome" });
+let ws: WebSocket | undefined;
+let cleanup = async () => {};
+try {
+  const serverPort = await port(model);
+  writeFileSync(
+    join(home, "config.toml"),
+    `model="test"
+model_provider="localtest"
+sandbox_mode="read-only"
+check_for_update_on_startup=false
+[model_providers.localtest]
+name="Local test fixture"
+base_url="http://127.0.0.1:${serverPort}/v1"
+wire_api="responses"
+requires_openai_auth=false
+supports_websockets=false
+[analytics]
+enabled=false
+`,
+  );
+  const engine = child("codex", ["app-server", "--listen", "unix://" + sock]);
+  child(exe, ["hub"]);
+  await until(
+    () => existsSync(sock) && existsSync(join(hubHome, "settings.json")),
+    "runtime",
+  );
+  const socket = new WebSocket("ws+unix://" + sock + ":/");
+  ws = socket;
+  await once(socket, "open");
+  let seq = 0;
+  const replies = new Map<number, (message: any) => void>();
+  let completed = 0;
+  socket.on("message", (raw) => {
+    const msg = JSON.parse(raw.toString());
+    if (msg.method === "turn/completed") completed++;
+    replies.get(msg.id)?.(msg);
+  });
+  function rpc(method: string, params: unknown): Promise<any> {
+    const id = ++seq;
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(
+        () => reject(Error(method + " timeout")),
+        15000,
+      );
+      replies.set(id, (msg) => {
+        clearTimeout(timeout);
+        replies.delete(id);
+        msg.error ? reject(Error(msg.error.message)) : resolve(msg.result);
+      });
+      socket.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  await rpc("initialize", {
+    clientInfo: { name: "multiwork_test", version: "1" },
+    capabilities: { experimentalApi: true },
+  });
+  socket.send(JSON.stringify({ method: "initialized" }));
+  const threadId = (await rpc("thread/start", { cwd: work })).thread.id;
+  const turn = () =>
+    rpc("turn/start", {
+      threadId,
+      input: [{ type: "text", text: "Local integration probe" }],
+    });
+  await turn();
+  await until(() => !!pending, "active native turn");
+  console.log("Original Codex turn in progress");
+  const hubToken = JSON.parse(
+    readFileSync(join(hubHome, "settings.json"), "utf8"),
+  ).cliApiToken;
+  const key = randomBytes(32).toString("hex");
+  const read = hapi(env.HAPI_API_URL, hubToken);
+  const app = createApp({
+    key,
+    read,
+    interval: 500,
+    readMesh: async () => [
+      {
+        id: "node01",
+        name: "Test Host",
+        url: "https://mesh.example/?node=node01&viewmode=11",
+        connected: true,
+      },
+    ],
+  });
+  const base = await app.listen({ host: "127.0.0.1", port: 0 });
+  const ingress = await gateway(app, "127.0.0.1", dir, 0);
+  cleanup = async () => {
+    await ingress.close();
+    await app.close();
+  };
+  const admin = await (await browser.newContext()).newPage();
+  admin.setDefaultTimeout(12000);
+  await admin.goto(base);
+  await admin.getByLabel("访问密钥").fill(key);
+  await admin.getByRole("button", { name: "登录" }).click();
+  await admin.getByText("添加电脑").click();
+  const code = (await admin.getByLabel("配对码").inputValue()).split("#")[1];
+  const agent = child(resolve("artifacts/osx-arm64/MultiWork"), []);
+  let output = "";
+  agent.stdout.on("data", (chunk) => {
+    output += chunk.toString();
+  });
+  agent.stderr.on("data", (chunk) => {
+    output += chunk.toString();
+  });
+  function waitFor(label: string) {
+    return until(() => {
+      if (agent.exitCode !== null)
+        throw Error("Helper exited: " + agent.exitCode);
+      return output.includes(label);
+    }, label);
+  }
+  try {
+    agent.stdin.write(
+      ingress.origin +
+        "#" +
+        code +
+        "#" +
+        ingress.fingerprint +
+        "\nPaired Mac\nn\ny\n",
+    );
+    await waitFor("仅连接指定编号");
+    agent.stdin.write("1\n");
+    await waitFor("已附加第");
+    agent.stdin.write("y\n123456789\ny\n");
+    await waitFor("连接正常");
+  } catch (e) {
+    console.error(output.replace(/http[^\s]+/g, "[origin]"));
+    throw e;
+  }
+  assert.equal(completed, 0);
+  assert.ok((await rpc("thread/loaded/list", {})).data.includes(threadId));
+  const card = admin.locator(".peer");
+  await card.getByText(/管理 work/).waitFor();
+  assert.equal(
+    await card.getByText(/AnyDesk/).getAttribute("href"),
+    "anydesk:123456789",
+  );
+  admin.on("dialog", (d) => void d.accept());
+  await card.locator("select").selectOption("node01");
+  assert.match(
+    (await card.getByText(/控制 Test Host/).getAttribute("href")) ?? "",
+    /viewmode=11/,
+  );
+  finish();
+  await until(() => completed === 1, "first turn finish");
+  assert.ok(
+    JSON.stringify(
+      await rpc("thread/read", { threadId, includeTurns: true }),
+    ).includes("MW_TEST_PASS"),
+  );
+  console.log(
+    "PASS live attach while busy, same thread completed, provider binding",
+  );
+  const link = await card.getByText(/管理 work/).getAttribute("href");
+  assert.ok(link);
+  assert.equal(new URL(link).origin, env.HAPI_API_URL);
+  const session = new URL(link).pathname.split("/").at(-1);
+  const auth = await fetch(env.HAPI_API_URL + "/api/auth", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ accessToken: hubToken }),
+  });
+  const credential = (await auth.json()).token;
+  const send = await fetch(
+    env.HAPI_API_URL + "/api/sessions/" + session + "/messages",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        authorization: "Bearer " + credential,
+      },
+      body: JSON.stringify({
+        text: "TERMINAL_CONTINUITY_PROBE",
+        localId: randomUUID(),
+      }),
+    },
+  );
+  assert.equal(send.status, 200);
+  await until(() => !!pending, "HAPI follow-up");
+  finish();
+  await until(() => completed === 2, "follow-up complete");
+  assert.ok(
+    JSON.stringify(
+      await rpc("thread/read", { threadId, includeTurns: true }),
+    ).includes("TERMINAL_CONTINUITY_PROBE"),
+  );
+  console.log("PASS HAPI follow-up on the original Codex thread");
+  const sender = await browser.newPage();
+  const url = output.match(/http:\/\/127\.0\.0\.1:\d+\/#[A-F0-9]+/)?.[0];
+  assert.ok(url);
+  // Only a synthetic test canvas is captured. No access to the user's screen.
+  await sender.addInitScript(`(()=>{
+ Object.defineProperty(navigator.mediaDevices,'getDisplayMedia',{value:async()=>{
+ const canvas=document.createElement('canvas')
+ canvas.width=320;canvas.height=180
+ const ctx=canvas.getContext('2d')
+ setInterval(()=>{ctx.fillStyle='#2574ef';ctx.fillRect(0,0,320,180);ctx.fillStyle='#fff';ctx.fillText(String(Date.now()),10,30)},100)
+ return canvas.captureStream(10)
+ }})
+ })()`);
+  await sender.goto(url);
+  await sender.getByText("选择要共享的画面").click();
+  await admin.getByText("查看共享屏幕").click();
+  await admin.waitForFunction(
+    () =>
+      document.querySelector<HTMLImageElement>(".screen img")?.naturalWidth ===
+      320,
+    undefined,
+    { timeout: 15000 },
+  );
+  await sender.getByText("停止共享").click();
+  await admin.locator(".screen img").waitFor({ state: "detached" });
+  console.log(
+    "PASS two browser contexts, actual HTTPS image transfer and local stop",
+  );
+  const done = once(agent, "exit");
+  agent.kill("SIGTERM");
+  await done;
+  assert.equal(engine.exitCode, null);
+  await turn();
+  await until(() => !!pending, "native owner can send after detach");
+  finish();
+  await until(() => completed === 3, "third turn finish");
+  console.log("PASS original engine, socket and thread usable after detach");
+} finally {
+  ws?.close();
+  for (const p of children)
+    if (p.exitCode === null && p.signalCode === null) p.kill();
+  model.closeAllConnections();
+  model.close();
+  await browser.close();
+  await cleanup();
+  await wait(400);
+  rmSync(dir, { recursive: true, force: true });
+}

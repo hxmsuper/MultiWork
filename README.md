@@ -2,7 +2,7 @@
 
 在电脑、平板或手机上，查看多台开发机的 AI 任务，处理等待中的请求，验收工作成果。
 
-MultiWork 是一个计划完全开源、可自托管的项目。控制端和执行端是两种角色，同一台电脑可以同时承担两者。核心功能不依赖 MultiWork 托管服务。模型服务及第三方客户端按各自条件使用。
+MultiWork 是一个开源、可自托管的项目。控制端和执行端是两种角色，同一台电脑可以同时承担两者。核心功能不依赖 MultiWork 托管服务。模型服务及第三方客户端按各自条件使用。
 
 | 文档 | 适合什么时候读 |
 | --- | --- |
@@ -12,11 +12,15 @@ MultiWork 是一个计划完全开源、可自托管的项目。控制端和执�
 
 ## 添加电脑
 
+[下载安装包](https://github.com/hxmsuper/MultiWork/releases) · Windows x64 / macOS Apple 芯片
+
+配对后可以在设备卡片打开已授权的 HAPI 会话、查看实时画面，或通过 MeshCentral / AnyDesk 操作原窗口。现有 macOS 原生会话需预先开放兼容的共享接口。Windows 独立会话通过远程桌面操作。
+
 [安装连接助手并使用一次性配对码](docs/PAIRING.md)。设备状态、Codex 会话控制和远程桌面分别授权。
 
 ## 接入真实 Codex 会话
 
-当前版本 0.3.0-alpha.1。支持 HAPI 会话汇总、待办、搜索、多屏独立窗口、私网 HTTPS，以及可选 MeshCentral 清单与远程桌面跳转。运行前准备 Node.js 22、npm 和已登录的 HAPI 环境。
+当前版本 0.4.0-alpha.1。支持 HAPI 会话汇总、待办、搜索、多屏独立窗口、私网 HTTPS，以及可选 MeshCentral 清单与远程桌面跳转。运行前准备 Node.js 22、npm 和已登录的 HAPI 环境。
 
 ```sh
 npm ci

@@ -21,6 +21,15 @@ export type Snapshot = {
     id: string;
     os: string;
     seen: number;
+    sharing?: boolean;
+    meshId?: string;
+    capabilities?: {
+      machineId?: string;
+      attached?: string[];
+      codex?: string;
+      anydesk?: string;
+      mesh?: boolean;
+    };
     recent: { label: string; time: number }[] | null;
   }[];
   live?: boolean;

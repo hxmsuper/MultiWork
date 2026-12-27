@@ -1,6 +1,15 @@
+import { Desktop } from "./desktop.tsx";
 import { useState, useEffect } from "react";
 import type { Snapshot } from "../../packages/contracts/index.ts";
-export function Pair({ peers = [] }: { peers: Snapshot["peers"] }) {
+export function Pair({
+  peers = [],
+  devices,
+  mesh,
+}: {
+  peers: Snapshot["peers"];
+  devices: Snapshot["devices"];
+  mesh: Snapshot["mesh"];
+}) {
   const [invite, set] = useState<{
     code: string;
     local: boolean;
@@ -9,6 +18,11 @@ export function Pair({ peers = [] }: { peers: Snapshot["peers"] }) {
   const [lan, info] = useState<{ addresses: string[]; active?: string }>({
     addresses: [],
   });
+  const [view, watch] = useState<string>();
+  useEffect(() => {
+    if (view && !peers.some((p) => p.id === view && p.sharing))
+      watch(undefined);
+  }, [peers, view]);
   async function refresh() {
     try {
       const r = await fetch("/api/v1/lan");
@@ -18,6 +32,7 @@ export function Pair({ peers = [] }: { peers: Snapshot["peers"] }) {
   useEffect(() => {
     void refresh();
   }, []);
+
   const [error, show] = useState("");
   const [now, tick] = useState(Date.now);
   useEffect(() => {
@@ -106,44 +121,161 @@ export function Pair({ peers = [] }: { peers: Snapshot["peers"] }) {
           </p>
         </div>
       )}
-      {peers.map((p) => (
-        <div key={p.id} className="row">
-          <div>
-            <b>
-              {p.name} · {p.os}
-            </b>
-            <p>
-              {!p.seen
-                ? "等待首次连接"
-                : now - p.seen < 65000
-                  ? "在线"
-                  : "未收到心跳"}{" "}
-              · {p.id.slice(-6)}
-            </p>
-            {p.recent && (
-              <details>
-                <summary>Codex 记录变动 · {p.recent.length}</summary>
-                <p>文件更新时间不能证明会话正在运行。</p>
-                {p.recent.map((r) => (
-                  <p key={r.label}>
-                    {r.label} · {new Date(r.time).toLocaleString()}
+      {peers.map((p) => {
+        const cap = p.capabilities;
+        const online = !!p.seen && now - p.seen < 65000;
+        const sessions = devices.filter(
+          (d) =>
+            d.sessionUrl &&
+            d.status !== "inactive" &&
+            ((cap?.machineId && cap.machineId === d.machineId) ||
+              cap?.attached?.includes(d.id)),
+        );
+        const node = mesh?.nodes.find((n) => n.id === p.meshId);
+        const canOpen = (url: string) =>
+          ["localhost", "127.0.0.1"].includes(location.hostname) ||
+          !["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname);
+        return (
+          <div key={p.id} className="peer">
+            <div className="row">
+              <div>
+                <b>
+                  {p.name} · {p.os}
+                </b>
+                <p>
+                  {!p.seen
+                    ? "等待首次连接"
+                    : now - p.seen < 65000
+                      ? "在线"
+                      : "未收到心跳"}{" "}
+                  · {p.id.slice(-6)}
+                </p>
+                {p.recent && (
+                  <details>
+                    <summary>Codex 记录变动 · {p.recent.length}</summary>
+                    <p>文件更新时间不能证明会话正在运行。</p>
+                    {p.recent.map((r) => (
+                      <p key={r.label}>
+                        {r.label} · {new Date(r.time).toLocaleString()}
+                      </p>
+                    ))}
+                  </details>
+                )}
+              </div>
+              <button
+                onClick={() => {
+                  if (
+                    confirm(
+                      "移除设备并终止画面共享？已建立的第三方远控需在原应用中断开。",
+                    )
+                  )
+                    void post("peers/" + p.id + "/revoke");
+                }}
+              >
+                移除
+              </button>
+            </div>
+            {online && cap && (
+              <>
+                {cap.codex && cap.codex !== "off" && (
+                  <p>
+                    Codex ·{" "}
+                    {sessions.length
+                      ? sessions.length + " 个已关联会话"
+                      : ((
+                          {
+                            notLoaded: "当前没有可附加的线程",
+                            noEndpoint:
+                              "原窗口未开放共享接口，可通过远程桌面操作",
+                            notConfigured:
+                              "本机未配置 HAPI，可通过远程桌面操作",
+                            failed: "附加未完成，原窗口保持运行",
+                          } as Record<string, string>
+                        )[cap.codex] ?? "等待同一 Hub 确认会话")}
                   </p>
-                ))}
-              </details>
+                )}
+                <div className="actions">
+                  {sessions.map((d) =>
+                    canOpen(d.sessionUrl!) ? (
+                      <a
+                        key={d.id}
+                        href={d.sessionUrl}
+                        rel="noreferrer"
+                        target="_blank"
+                      >
+                        管理 {d.task} ↗
+                      </a>
+                    ) : (
+                      <p key={d.id}>请配置可访问的 HAPI Web 地址</p>
+                    ),
+                  )}
+                  {p.sharing && (
+                    <button
+                      onClick={() => watch(view === p.id ? undefined : p.id)}
+                    >
+                      {view === p.id ? "关闭画面" : "查看共享屏幕"}
+                    </button>
+                  )}
+                  {cap.anydesk && (
+                    <a href={"anydesk:" + cap.anydesk}>
+                      AnyDesk 连接 {cap.anydesk} ↗
+                    </a>
+                  )}
+                  {cap.mesh && node?.connected && canOpen(node.url) && (
+                    <a href={node.url} rel="noreferrer" target="_blank">
+                      控制 {node.name} ↗
+                    </a>
+                  )}
+                </div>
+                {cap.mesh && (
+                  <div className="actions">
+                    {mesh?.online ? (
+                      <select
+                        aria-label={"绑定桌面 " + p.name}
+                        value={p.meshId ?? ""}
+                        onChange={async (e) => {
+                          const value = e.target.value;
+                          if (
+                            !confirm(
+                              "请核实目标电脑与 MeshCentral 节点身份。确认更新绑定？",
+                            )
+                          )
+                            return;
+                          try {
+                            const r = await fetch(
+                              "/api/v1/peers/" + p.id + "/mesh",
+                              {
+                                method: "POST",
+                                headers: { "content-type": "application/json" },
+                                body: JSON.stringify({ node: value || null }),
+                              },
+                            );
+                            if (!r.ok) throw Error();
+                            show("");
+                          } catch {
+                            show("绑定失败，请检查设备是否已绑定或已离线。");
+                          }
+                        }}
+                      >
+                        <option value="">选择已授权的 MeshCentral 设备</option>
+                        {mesh.nodes.map((n) => (
+                          <option key={n.id} value={n.id}>
+                            {n.name} · {n.id.slice(-6)} ·{" "}
+                            {n.connected ? "在线" : "离线"}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <p>等待 MeshCentral 连入</p>
+                    )}
+                  </div>
+                )}
+              </>
             )}
+            {view === p.id && p.sharing && <Desktop peer={p.id} />}
           </div>
-          <button
-            onClick={() => {
-              if (
-                confirm("撤销此电脑的上报权限？不会关闭其他远控或 HAPI 服务。")
-              )
-                void post("peers/" + p.id + "/revoke");
-            }}
-          >
-            移除
-          </button>
-        </div>
-      ))}
+        );
+      })}
     </aside>
   );
 }

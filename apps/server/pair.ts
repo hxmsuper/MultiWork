@@ -1,3 +1,4 @@
+import { desktop } from "./desktop.ts";
 import { addresses, gateway } from "./lan.ts";
 import type { FastifyInstance } from "fastify";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -10,9 +11,39 @@ const device = z.object({
   name: z.string().trim().min(1).max(80),
   os: z.enum(["Windows", "macOS", "Linux"]),
 });
-const stored = device.extend({ id: z.string().uuid(), hash: z.string() });
+const stored = device.extend({
+  id: z.string().uuid(),
+  hash: z.string(),
+  meshId: z.string().optional(),
+});
 type Entry = z.infer<typeof stored>;
+const capabilities = z.object({
+  machineId: z
+    .string()
+    .uuid()
+    .nullish()
+    .transform((x) => x ?? undefined),
+  attached: z.array(z.string().uuid()).max(8).optional(),
+  codex: z
+    .enum([
+      "off",
+      "noEndpoint",
+      "notConfigured",
+      "notLoaded",
+      "linked",
+      "failed",
+      "hub",
+    ])
+    .optional(),
+  anydesk: z
+    .string()
+    .regex(/^[0-9]{6,12}$/)
+    .nullish()
+    .transform((x) => x ?? undefined),
+  mesh: z.boolean().optional(),
+});
 const activity = z.object({
+  capabilities: capabilities.optional(),
   recent: z
     .array(
       z.object({
@@ -29,6 +60,7 @@ export function pairing(
   publicOrigin: string | undefined,
   update: (patch: Partial<Snapshot>) => void,
   meshInvite?: string,
+  nodes: () => string[] = () => [],
 ) {
   let records: Entry[] =
     file && existsSync(file)
@@ -36,12 +68,17 @@ export function pairing(
       : [];
   const heartbeats = new Map<
     string,
-    { seen: number; recent: z.infer<typeof activity>["recent"] }
+    { seen: number } & z.infer<typeof activity>
   >();
   let invite: { hash: string; expires: number } | undefined;
+  const shares = desktop(
+    app,
+    (token) => records.find((r) => r.hash === digest(token ?? ""))?.id,
+    publish,
+  );
   function publish() {
     update({
-      peers: records.map(({ id, name, os }) => {
+      peers: records.map(({ id, name, os, meshId }) => {
         const data = heartbeats.get(id);
         return {
           id,
@@ -49,6 +86,9 @@ export function pairing(
           os,
           seen: data?.seen ?? 0,
           recent: data?.recent ?? null,
+          sharing: shares.available(id),
+          meshId,
+          capabilities: data?.capabilities,
         };
       }),
     });
@@ -138,11 +178,37 @@ export function pairing(
     return res.code(204).send();
   });
   app.post<{ Params: { id: string } }>(
+    "/api/v1/peers/:id/mesh",
+    async (req, res) => {
+      const { id } = req.params;
+      const body = z
+        .object({ node: z.string().nullable() })
+        .safeParse(req.body);
+      if (!body.success || !records.some((x) => x.id === id))
+        return res.code(400).send();
+      const node = body.data.node;
+      if (
+        node !== null &&
+        (!nodes().includes(node) ||
+          !heartbeats.get(id)?.capabilities?.mesh ||
+          records.some((x) => x.meshId === node && x.id !== id))
+      )
+        return res.code(409).send();
+      save(
+        records.map((x) =>
+          x.id === id ? { ...x, meshId: node ?? undefined } : x,
+        ),
+      );
+      return { ok: true };
+    },
+  );
+  app.post<{ Params: { id: string } }>(
     "/api/v1/peers/:id/revoke",
     async (req, res) => {
       const id = req.params.id;
       save(records.filter((x) => x.id !== id));
       heartbeats.delete(id);
+      shares.close(id);
       return res.code(204).send();
     },
   );

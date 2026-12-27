@@ -1,0 +1,179 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { createApp } from "../apps/server/app.ts";
+
+async function fixture() {
+  const key = "test".repeat(12);
+  const app = createApp({
+    key,
+    read: async () => [],
+    readMesh: async () => [
+      {
+        name: "Desk",
+        id: "node-a",
+        url: "https://example.test",
+        connected: true,
+      },
+    ],
+  });
+  const headers = { host: "localhost", origin: "http://localhost" };
+  const login = await app.inject({
+    method: "POST",
+    url: "/login",
+    headers,
+    payload: { key },
+  });
+  const cookie = String(login.headers["set-cookie"]).split(";")[0];
+  const admin = (path: string, payload: object = {}) =>
+    app.inject({
+      method: "POST",
+      url: "/api/v1/" + path,
+      headers: { ...headers, cookie },
+      payload,
+    });
+  const create = async () => {
+    const code = (await admin("pairing")).json().code.split("#")[1];
+    return (
+      await app.inject({
+        method: "POST",
+        url: "/agent/enroll",
+        payload: { name: "Device", os: "macOS", code },
+      })
+    ).json() as { id: string; token: string };
+  };
+  const source = (token: string, payload: object, path = "share") =>
+    app.inject({
+      method: "POST",
+      url: "/agent/" + path,
+      headers: { authorization: token },
+      payload,
+    });
+  return { app, admin, create, source, cookie };
+}
+test("屏幕授权仅服务单个查看窗口，画面不进入快照，结束后旧请求失效", async () => {
+  const { app, admin, create, source, cookie } = await fixture();
+  try {
+    const p = await create(),
+      other = await create(),
+      id = randomUUID(),
+      viewer = randomUUID();
+    const action = "read",
+      revision = 0,
+      path = "desktop/" + p.id;
+    assert.equal(
+      (await source("bad", { action: "start", id })).statusCode,
+      401,
+    );
+    assert.equal(
+      (await source(p.token, { action: "start", id })).statusCode,
+      200,
+    );
+    assert.equal(
+      (await source(other.token, { action: "update", id })).statusCode,
+      410,
+    );
+    const frame = "/9j/dGVzdA==";
+    await source(p.token, { action: "update", id, frame });
+    assert.equal(
+      (await admin(path, { action, viewer, revision })).json().frame,
+      undefined,
+    );
+    assert.equal(
+      (await source(p.token, { action: "update", id, frame: "not-jpeg" }))
+        .statusCode,
+      400,
+    );
+    await source(p.token, { action: "update", id, frame });
+    assert.equal(
+      (await admin(path, { action, viewer, revision })).json().frame,
+      frame,
+    );
+    assert.equal(
+      (await admin(path, { action, viewer: randomUUID(), revision }))
+        .statusCode,
+      409,
+    );
+    assert.equal(
+      (await admin(path, { action, viewer, revision: 1 })).json().frame,
+      undefined,
+    );
+    const snap = await app.inject({
+      url: "/api/v1/snapshot",
+      headers: { cookie },
+    });
+    assert.equal(snap.json().peers[0].sharing, true);
+    assert.ok(!snap.body.includes(frame));
+    assert.equal(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/api/v1/" + path,
+          headers: { host: "localhost", origin: "http://localhost" },
+          payload: { action, viewer, revision },
+        })
+      ).statusCode,
+      401,
+    );
+    await admin(path, { action: "stop", viewer, revision });
+    assert.equal(
+      (await source(p.token, { action: "update", id })).statusCode,
+      410,
+    );
+    const next = randomUUID();
+    await source(p.token, { action: "start", id: next });
+    assert.equal(
+      (await source(p.token, { action: "stop", id })).statusCode,
+      410,
+    );
+    await admin("peers/" + p.id + "/revoke");
+    assert.equal(
+      (await admin(path, { action, viewer, revision })).statusCode,
+      410,
+    );
+    assert.equal(
+      (await source(p.token, { action: "update", id: next })).statusCode,
+      401,
+    );
+  } finally {
+    await app.close();
+  }
+});
+test("桌面绑定需要明确授权和已知独立节点；拒绝下发任意链接", async () => {
+  const { app, admin, create, source } = await fixture();
+  try {
+    const a = await create(),
+      b = await create();
+    const bind = (peer: string, node: string | null) =>
+      admin("peers/" + peer + "/mesh", { node });
+    assert.equal((await bind(a.id, "node-a")).statusCode, 409);
+    for (const p of [a, b])
+      assert.equal(
+        (
+          await source(
+            p.token,
+            { recent: null, capabilities: { mesh: true } },
+            "heartbeat",
+          )
+        ).statusCode,
+        204,
+      );
+    assert.equal((await bind(a.id, "https://bad.example")).statusCode, 409);
+    assert.equal((await bind(a.id, "node-a")).statusCode, 200);
+    assert.equal((await bind(b.id, "node-a")).statusCode, 409);
+    await bind(a.id, null);
+    assert.equal((await bind(b.id, "node-a")).statusCode, 200);
+    assert.equal(
+      (
+        await source(
+          b.token,
+          { recent: null, capabilities: { anydesk: "anydesk:123456?arg=abc" } },
+          "heartbeat",
+        )
+      ).statusCode,
+      400,
+    );
+  } finally {
+    await app.close();
+  }
+});

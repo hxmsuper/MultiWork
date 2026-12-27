@@ -1,3 +1,10 @@
+# 0.4.0-alpha.1 验收记录
+
+- 构建后执行 `npm test`（11 项）、`npm run test:browser` 和已配置本机服务的 `MW_REAL=1 node --import tsx tests/live-browser.ts`，均通过。
+- 在 Apple 芯片 Mac 运行 `bash scripts/package.sh` 后执行 `node --import tsx tests/companion.ts`。验证 HTTPS 配对、心跳、再次运行无需重新配对、授权和撤销。使用 pkgutil --expand-full 比对发布程序和声明文件，使用 unzip -t 检查 Windows 压缩包。
+- macOS 上将 MULTIWORK_HAPI_BIN 指向 HAPI 原生程序，PATH 提供 Codex 和 Chrome 所需环境，运行 `node --import tsx tests/flow.ts`。HAPI 0.37.4 与 Codex 0.178.0-alpha.5 通过运行中附加、原线程继续交互、分离后继续工作，以及两个浏览器上下文之间 HTTPS 画面传输与停止测试。
+- 模型响应来自本地测试服务，画面来自合成图像。未验证不同物理电脑间的外部远控、操作系统安装授权或真实键鼠输入。参见[配对边界](PAIRING.md)。
+
 # 0.2.0-alpha.1 验收记录
 
 2026-12-27。区分真实服务测试与协议夹具，禁止把本地测试数据放进仓库。

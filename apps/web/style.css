@@ -395,3 +395,29 @@ input[type="search"] {
   cursor: pointer;
   margin-top: 8px;
 }
+.screen {
+  background: #18233a;
+  color: white;
+  padding: 16px;
+  border-radius: 16px;
+  margin: 12px 0;
+}
+.screen img {
+  display: block;
+  width: 100%;
+  max-height: 80vh;
+  margin-top: 8px;
+  background: #101827;
+}
+.screen button {
+  color: #16243b;
+}
+.pair .peer {
+  border-top: 1px solid #e3e7ef;
+  margin-top: 12px;
+  padding-top: 8px;
+  overflow-wrap: anywhere;
+}
+.peer select {
+  max-width: 100%;
+}

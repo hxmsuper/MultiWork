@@ -68,7 +68,7 @@ npm run live
 
 未部署 MeshCentral 时删除 mesh 整段。服务端使用受限清单账号向 control.ashx 发送 nodes 请求。需要额外认证或不支持该登录方式时不要为接入关闭 MFA。MultiWork 不管理 MeshAgent 安装。请先在 MeshCentral 原站验证授权和远控能力。
 
-bindings 的键是 MeshCentral 完整设备 ID 的最后一段，值是任务详情显示的 HAPI 主机 ID。确认同一台物理机器后手工绑定，不能仅凭名称或 IP 猜测。没有绑定时仍可通过总览独立选择设备。每 30 秒刷新，MeshAgent 连接位有效时才提供桌面链接。点击后跳转到 MeshCentral 原站，需在原站独立登录并有目标设备权限。上游账号决定能查看或操作哪些显示器。无内嵌画面、自动登录或键鼠代理。
+bindings 的键是 MeshCentral 完整设备 ID 的最后一段，值是任务详情显示的 HAPI 主机 ID。确认同一台物理机器后手工绑定，不能仅凭名称或 IP 猜测。没有绑定时仍可通过总览独立选择设备。每 30 秒刷新，MeshAgent 连接位有效时才提供桌面链接。点击后跳转到 MeshCentral 原站，需在原站独立登录并有目标设备权限。上游账号决定能查看或操作哪些显示器。MeshCentral 操作在原站完成。另有独立的浏览器画面预览，参见 [配对说明](PAIRING.md)。
 
 ## 5. 运行边界与排查
 

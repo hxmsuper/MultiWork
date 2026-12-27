@@ -131,7 +131,13 @@ function App() {
         </nav>
       </header>
       <main>
-        {s.live && !pin && <Pair peers={s.peers} />}
+        {s.live && !pin && (
+          <Pair
+            peers={s.peers}
+            devices={stale ? [] : s.devices}
+            mesh={connected ? s.mesh : undefined}
+          />
+        )}
         <section className="intro">
           <div>
             <h1>工作总览</h1>

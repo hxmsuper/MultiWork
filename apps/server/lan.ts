@@ -60,10 +60,10 @@ export async function gateway(
   );
   const listener = Fastify({
     https: { cert, key: readFileSync(keyFile) },
-    bodyLimit: 4096,
+    bodyLimit: 500000,
     requestTimeout: 10000,
   });
-  for (const url of ["/agent/enroll", "/agent/heartbeat"]) {
+  for (const url of ["/agent/enroll", "/agent/heartbeat", "/agent/share"]) {
     listener.post(url, async (req, res) => {
       if (req.headers.origin) return res.code(403).send();
       const r = await app.inject({

@@ -51,7 +51,7 @@ export function protect(app: FastifyInstance, config: Live) {
     if (
       req.method === "POST" &&
       !req.headers.origin &&
-      ["/agent/enroll", "/agent/heartbeat"].includes(req.url)
+      ["/agent/enroll", "/agent/heartbeat", "/agent/share"].includes(req.url)
     )
       return;
     if (
