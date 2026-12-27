@@ -1,0 +1,38 @@
+name: Stage verified Windows installer for 0.10
+on:
+  push:
+    branches: [codex/stage-010-installer]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  stage:
+    if: github.repository == 'hxmsuper/MultiWork'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: hxmsuper/MultiWork
+      tag: v0.10.0-alpha.1
+      commit: 42534e7174c0226bbc9a01c8a9b1b4085ce26f31
+      mac: 976afb241a2774bcf86bb312d4bab54d5441ac2d2af79bdfd712c3ae219037f5
+      archive: 0c9bbe5799a3427340316c15c51cd6c30c2d232d222a9cf9648f05d71c2a03a4
+      installer: MultiWork-Windows-x64-Setup.exe
+    steps:
+      - name: Verify immutable build inputs and stage assets in the existing draft
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha)" = "$commit"
+          gh api "repos/$GH_REPO/actions/runs/52102628660" | jq -e --arg sha "$commit" '.head_sha==$sha and .conclusion=="success"'
+          gh api "repos/$GH_REPO/actions/artifacts/17972529890" | jq -e --arg hash "sha256:$archive" '.workflow_run.id==52102628660 and .name=="windows-companion" and .digest==$hash'
+          gh release view "$tag" --json isDraft,isPrerelease,assets | jq -e --arg hash "sha256:$mac" '.isDraft and .isPrerelease and (.assets|length)==1 and .assets[0].name=="MultiWork-macOS-arm64.pkg" and .assets[0].digest==$hash'
+          gh api "repos/$GH_REPO/actions/artifacts/17972529890/zip" > build.zip
+          echo "$archive  build.zip" | sha256sum --check
+          test "$(unzip -Z1 build.zip)" = "$installer"
+          unzip -p build.zip "$installer" > "$installer"
+          test "$(head -c 2 "$installer")" = "MZ"
+          echo "$mac  MultiWork-macOS-arm64.pkg" > SHA256SUMS
+          sha256sum "$installer" >> SHA256SUMS
+          cat SHA256SUMS
+          sha256sum SHA256SUMS
+          gh release upload "$tag" "$installer" SHA256SUMS
