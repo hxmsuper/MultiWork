@@ -236,3 +236,42 @@ test("内置 Hub 任务仅交付一次，按设备和线程鉴权，撤销清除
     await app.close();
   }
 });
+test("浏览器输入需要本机授权，绑定当前查看者及新鲜画面，撤销后丢弃排队输入", async () => {
+  const { app, admin, create, source } = await fixture();
+  try {
+    const a = await create(),
+      id = randomUUID(),
+      viewer = randomUUID(),
+      path = "desktop/" + a.id,
+      grant = randomUUID(),
+      frame = "/9j/dGVzdA==";
+    const update = (ticket?: string) =>
+      source(a.token, { action: "update", id, frame, grant: ticket });
+    const event = { kind: "tap", x: 0.2, y: 0.3 };
+    const input = (revision: number, who = viewer, value: object = event) =>
+      admin(path, { action: "input", viewer: who, revision, event: value });
+    await source(a.token, { action: "start", id });
+    await admin(path, { viewer, action: "read", revision: 0 });
+    await update();
+    assert.equal((await input(1)).statusCode, 403);
+    await update(grant);
+    assert.equal((await input(2, randomUUID())).statusCode, 409);
+    assert.equal(
+      (await input(2, viewer, { kind: "text", text: "x\ny" })).statusCode,
+      400,
+    );
+    assert.equal((await input(2, viewer, { ...event, x: 2 })).statusCode, 400);
+    assert.equal((await input(2)).statusCode, 200);
+    assert.equal((await input(2)).statusCode, 409);
+    assert.equal((await update()).json().event, undefined);
+    await update(grant);
+    assert.equal((await input(4)).statusCode, 200);
+    assert.deepEqual((await update(grant)).json().event, event);
+    assert.equal((await update(grant)).json().event, undefined);
+    assert.equal((await input(1)).statusCode, 409);
+    await admin(path, { action: "stop", viewer, revision: 6 });
+    assert.equal((await input(6)).statusCode, 410);
+  } finally {
+    await app.close();
+  }
+});

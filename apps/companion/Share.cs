@@ -23,6 +23,9 @@ sealed class Share : IAsyncDisposable
         var nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
         string local = "";
         var script = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("share.js")!).ReadToEnd();
+        var guard = new object();
+        string? grant = null;
+        long deadline = 0;
         server.Run(async context =>
         {
             var req = context.Request;
@@ -36,8 +39,9 @@ sealed class Share : IAsyncDisposable
                 await response.WriteAsync("""
                 <!DOCTYPE html><html lang="zh"><meta charset="utf-8"><title>MultiWork · 屏幕授权</title>
                 <style>body{font:16px system-ui;background:#edf1f8;color:#18233a;max-width:680px;margin:10vh auto;padding:24px}button{padding:14px;border:0;border-radius:8px;background:#3646ac;color:white;font-size:16px}button:disabled{opacity:.4}video{width:100%;margin-top:18px}#stop{background:#ac2639}</style>
-                <h1>共享一个窗口或屏幕</h1><p>授权后，已配对的工作台通过 HTTPS 接收并暂存最新画面，限一个登录窗口查看，停止即清除。请确认所选范围。无音频、无键鼠控制。关闭本页或点击停止即可结束。</p>
+                <h1>共享一个窗口或屏幕</h1><p>授权后，已配对的工作台通过 HTTPS 接收并暂存最新画面，限一个登录窗口查看，停止即清除。请确认所选范围。默认只读。单显示器共享整个屏幕后，可授权已登录的查看者点击和输入文字，能操作整台电脑。仅授权可信人员。Mac 需要辅助功能权限。关闭本页或点击停止即可结束。</p>
                 <button id="start">选择要共享的画面</button> <button id="stop" disabled>停止共享</button><p id="status" role="status">尚未共享</p>
+                <button id="grant" disabled>允许控制 10 分钟</button> <button id="deny" disabled>撤销控制</button>
                 <video muted autoplay playsinline></video><script src="/share.js"></script></html>
                 """); return;
             }
@@ -50,6 +54,29 @@ sealed class Share : IAsyncDisposable
             try
             {
                 using var body = await JsonDocument.ParseAsync(req.Body);
+                var data = body.RootElement;
+                var action = data.GetProperty("action").GetString();
+                if (action is "start" or "stop" or "deny")
+                {
+                    lock (guard) { grant = null; }
+                    if (action == "deny") { await response.WriteAsJsonAsync(new { ok = true }); return; }
+                }
+                if (action == "allow")
+                {
+                    if (!Pointer.Ready()) { response.StatusCode = 409; return; }
+                    var ticket = Guid.NewGuid().ToString();
+                    lock (guard) { grant = ticket; deadline = Environment.TickCount64 + 600000; }
+                    await response.WriteAsJsonAsync(new { ticket }); return;
+                }
+                if (action == "input")
+                {
+                    lock (guard)
+                    {
+                        if (grant == null || data.GetProperty("grant").GetString() != grant || Environment.TickCount64 >= deadline) { response.StatusCode = 403; return; }
+                        Pointer.Apply(data.GetProperty("event"));
+                    }
+                    await response.WriteAsJsonAsync(new { ok = true }); return;
+                }
                 using var reply = await client.PostAsJsonAsync(origin + "/agent/share", body.RootElement, context.RequestAborted);
                 response.StatusCode = (int)reply.StatusCode;
                 if (reply.IsSuccessStatusCode)

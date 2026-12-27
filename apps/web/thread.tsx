@@ -2,10 +2,12 @@ import { useState, useEffect } from "react";
 export function Thread({
   peer,
   id,
+  direct,
   write,
 }: {
   peer: string;
   id: string;
+  direct?: boolean;
   write: boolean;
 }) {
   const [latest, set] = useState<string>();
@@ -40,8 +42,12 @@ export function Thread({
   return (
     <details className="thread">
       <summary>
-        {write ? "内置 HAPI · 发送任务" : "只读跟踪 · 最近记录"} ·{" "}
-        {id.slice(-8)}
+        {write
+          ? direct
+            ? "Codex 原线程 · 空闲时发送任务"
+            : "内置 HAPI · 发送任务"
+          : "只读跟踪 · 最近记录"}{" "}
+        · {id.slice(-8)}
       </summary>
       <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
         {latest || "等待可用的助手回复，记录时间不代表运行状态。"}
@@ -67,7 +73,11 @@ export function Thread({
               });
               if (!r.ok) throw Error();
               change("");
-              show("HAPI 已接收，请在原窗口处理审批。");
+              show(
+                direct
+                  ? "Codex 已接收，请在原窗口处理审批。"
+                  : "HAPI 已接收，请在原窗口处理审批。",
+              );
             } catch {
               show("未确认送达，请先检查原窗口，避免重复执行。");
             } finally {

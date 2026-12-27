@@ -29,6 +29,7 @@ const capabilities = z.object({
     .regex(/^[0-9]{6,12}$/)
     .nullish()
     .transform((x) => x ?? undefined),
+  direct: z.boolean().optional(),
   embedded: z.boolean().optional(),
   following: z.array(z.string().uuid()).max(8).optional(),
   attached: z.array(z.string().uuid()).max(8).optional(),

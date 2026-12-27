@@ -10,20 +10,22 @@ sealed class Bridge : IDisposable
     private readonly string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     private string? machine;
     private LocalHub? hub;
+    private LiveThread? native;
     private readonly Follow follow = new();
     public bool HasReplies => follow.Ids.Length > 0;
     public object[] Replies() => follow.Read();
-    public bool Embedded => hub != null && workers.Any(x => !x.Worker.HasExited);
+    public bool Embedded => native?.Sessions.Length > 0 || hub != null && workers.Any(x => !x.Worker.HasExited);
     public async Task<bool> Send(string session, string text, string localId)
     {
+        if (native != null) return await native.Send(session, text);
         if (hub == null || text.Length is < 1 or > 4000 || !Guid.TryParseExact(localId, "D", out _) || !workers.Any(x => x.Session == session && !x.Worker.HasExited)) return false;
         try { return await hub.Send(session, text, localId); } catch { return false; }
     }
     private string status = "off";
     public object State(string? anydesk, bool mesh, string? rustdesk)
     {
-        var live = workers.Where(x => !x.Worker.HasExited).Select(x => x.Session).ToArray();
-        return new { machineId = machine, attached = live, codex = status == "linked" && live.Length == 0 ? "failed" : status, anydesk, mesh, rustdesk, embedded = Embedded, following = follow.Ids };
+        var live = native?.Sessions ?? workers.Where(x => !x.Worker.HasExited).Select(x => x.Session).ToArray();
+        return new { direct = native != null, machineId = machine, attached = live, codex = status == "linked" && live.Length == 0 ? "failed" : status, anydesk, mesh, rustdesk, embedded = Embedded, following = follow.Ids };
     }
 
     private Process Start(string exe, params string[] arguments)
@@ -70,6 +72,29 @@ sealed class Bridge : IDisposable
                 api = Environment.GetEnvironmentVariable("HAPI_API_URL") ?? (doc.RootElement.TryGetProperty("apiUrl", out var target) ? target.GetString() : null) ?? api;
             }
             status = machine == null ? "noEndpoint" : "hub";
+            var portText = Environment.GetEnvironmentVariable("MULTIWORK_CODEX_WS_PORT");
+            if (OperatingSystem.IsWindows() && embedded && string.IsNullOrEmpty(portText))
+            {
+                Console.Write("已有本机 Codex WebSocket？仅输入可信 app-server 的 127.0.0.1 端口，普通窗口回车选择只读跟踪：");
+                portText = Console.ReadLine();
+            }
+            if (embedded && !string.IsNullOrWhiteSpace(portText))
+            {
+                try
+                {
+                    native = new LiveThread();
+                    await native.Connect(int.Parse(portText));
+                    if (native.Sessions.Length > 0)
+                    {
+                        follow.Select(codex, native.Links);
+                        status = "linked";
+                        return;
+                    }
+                }
+                catch { Console.WriteLine("未连接到兼容的原进程，未重启或恢复会话。"); }
+                native?.Dispose(); native = null;
+                follow.Select(codex); return;
+            }
             if (!OperatingSystem.IsMacOS())
             {
                 Console.WriteLine("独立窗口可选择只读跟踪，或通过 RustDesk 操作原窗口。");
@@ -157,5 +182,5 @@ sealed class Bridge : IDisposable
         catch (InvalidOperationException) { }
         finally { worker.Dispose(); }
     }
-    public void Dispose() { foreach (var w in workers) Stop(w.Worker); workers.Clear(); hub?.Dispose(); }
+    public void Dispose() { foreach (var w in workers) Stop(w.Worker); workers.Clear(); native?.Dispose(); hub?.Dispose(); }
 }

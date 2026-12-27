@@ -37,6 +37,15 @@ jobs:
       - run: node scripts/bundle.mjs win-x64
       - run: artifacts/win-x64/MultiWork.exe --check-hub
       - run: node --import tsx tests/companion.ts
+      - run: npm run build
+      - name: Test native Windows Codex, live attachment and tablet browser
+        shell: pwsh
+        run: |
+          npm install --prefix "$env:RUNNER_TEMP/codex-test" --no-audit --no-fund @openai/codex@0.180.0
+          $env:MW_CODEX_EXE = (Get-ChildItem "$env:RUNNER_TEMP/codex-test" -Filter codex.exe -Recurse | Select-Object -First 1).FullName
+          if (!$env:MW_CODEX_EXE) { throw "Missing native Windows Codex CLI" }
+          $env:MW_DIRECT = "1"
+          node --import tsx tests/flow.ts
       - shell: pwsh
         run: |
           Copy-Item LICENSE,scripts/Install.cmd artifacts/win-x64/

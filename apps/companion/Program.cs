@@ -143,7 +143,7 @@ try
             anydesk = await RemoteId.Select();
         }
         if (!await Beat()) return;
-        if (Accept("③ 打开本机浏览器选择共享窗口？仅共享画面，随时可停止。"))
+        if (Accept("③ 打开本机浏览器选择共享窗口？默认只读，共享整个单屏后可另行授权控制。"))
         {
             try { await screen.Open(client, config.Origin); }
             catch { Console.WriteLine("无法启动本机浏览器共享。其他连接不受影响。"); }

@@ -5,11 +5,51 @@ const start = document.querySelector("#start"),
   statusLabel = document.querySelector("#status"),
   preview = document.querySelector("video");
 let active;
-async function signal(action, id, frame) {
+const allow = document.querySelector("#grant"),
+  deny = document.querySelector("#deny");
+function monitor(session) {
+  const track = session?.stream.getVideoTracks()[0];
+  return (
+    !!track &&
+    track.readyState === "live" &&
+    !track.muted &&
+    track.getSettings().displaySurface === "monitor"
+  );
+}
+function revoke() {
+  if (!active?.ticket) return;
+  active.ticket = undefined;
+  clearTimeout(active.limit);
+  deny.disabled = true;
+  void signal("deny", active.id).catch(() => {});
+  statusLabel.textContent = "已撤销控制";
+}
+deny.onclick = revoke;
+allow.onclick = async () => {
+  const s = active;
+  if (
+    !s ||
+    !monitor(s) ||
+    s.ticket ||
+    !confirm("允许当前查看者在整台电脑点击和输入文字，最长 10 分钟？")
+  )
+    return;
+  allow.disabled = true;
+  try {
+    const { ticket } = await signal("allow", s.id);
+    if (active !== s) return;
+    s.ticket = ticket;
+    s.limit = setTimeout(revoke, 600000);
+    deny.disabled = false;
+  } catch {
+    alert("仅支持单显示器，请检查系统辅助功能权限。");
+  }
+};
+async function signal(action, id, frame, event) {
   const r = await fetch("/signal", {
     method: "POST",
     headers: { "X-Local-Share": nonce, "Content-Type": "application/json" },
-    body: JSON.stringify({ action, id, frame }),
+    body: JSON.stringify({ action, id, frame, event, grant: active?.ticket }),
     keepalive: action === "stop",
     signal: AbortSignal.timeout(6500),
   });
@@ -18,6 +58,8 @@ async function signal(action, id, frame) {
 }
 function end(message) {
   const session = active;
+  revoke();
+  allow.disabled = true;
   active = null;
   if (session) {
     session.stream.getTracks().forEach((t) => t.stop());
@@ -69,18 +111,33 @@ start.onclick = async () => {
     statusLabel.textContent = "正在连接工作台…";
     let state = await signal("start", session.id);
     while (active === session) {
-      statusLabel.textContent = state.viewing
-        ? "正在共享画面 · 仅供查看"
-        : "等待已登录的工作台查看…";
+      if (session.ticket && !monitor(session)) revoke();
+      allow.disabled = !state.viewing || !monitor(session) || !!session.ticket;
+      statusLabel.textContent = session.ticket
+        ? "正在允许远程控制 · 随时可撤销"
+        : state.viewing
+          ? "正在共享画面 · 仅供查看"
+          : "等待已登录的工作台查看…";
       await new Promise((resolve) =>
         setTimeout(resolve, state.viewing ? 320 : 850),
       );
       if (active !== session) return;
+      const ticket = session.ticket,
+        at = performance.now();
       state = await signal(
         "update",
         session.id,
         state.viewing ? jpeg(session) : undefined,
       );
+      if (
+        state.event &&
+        active === session &&
+        monitor(session) &&
+        ticket &&
+        ticket === session.ticket &&
+        performance.now() - at < 1400
+      )
+        await signal("input", session.id, undefined, state.event);
     }
   } catch {
     if (!session || active === session) end("未授权或连接已结束，请重试。");

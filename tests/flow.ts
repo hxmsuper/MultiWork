@@ -19,9 +19,17 @@ import { setTimeout as wait } from "node:timers/promises";
 import { randomUUID, randomBytes } from "node:crypto";
 import assert from "node:assert/strict";
 
-const dir = mkdtempSync("/private/tmp/mw-e2e-");
+const windows = process.platform === "win32";
+const direct = process.env.MW_DIRECT === "1";
+const dir = mkdtempSync(
+  windows
+    ? join((await import("node:os")).tmpdir(), "mw-e2e-")
+    : "/private/tmp/mw-e2e-",
+);
 const children: ChildProcess[] = [];
-const exe = process.env.MULTIWORK_HAPI_BIN!;
+const exe = windows
+  ? resolve("artifacts/win-x64/hapi.exe")
+  : process.env.MULTIWORK_HAPI_BIN!;
 assert.ok(
   exe && existsSync(exe),
   "Set MULTIWORK_HAPI_BIN to the macOS HAPI executable",
@@ -87,8 +95,23 @@ async function port(server: ReturnType<typeof createServer>) {
 const placeholder = createServer(),
   hubPort = await port(placeholder);
 await new Promise<void>((r) => placeholder.close(() => r()));
-const embedded = process.env.MW_EMBEDDED === "1";
+const embedded = direct || process.env.MW_EMBEDDED === "1";
+const temp = createServer(),
+  enginePort = await port(temp);
+await new Promise<void>((r) => temp.close(() => r()));
+const endpoint = "ws://127.0.0.1:" + enginePort;
 const env = {
+  ...(windows
+    ? {
+        SystemRoot: process.env.SystemRoot,
+        TEMP: dir,
+        TMP: dir,
+        USERPROFILE: dir,
+        LOCALAPPDATA: dir,
+        APPDATA: dir,
+      }
+    : {}),
+  ...(direct ? { MULTIWORK_CODEX_WS_PORT: String(enginePort) } : {}),
   PATH: process.env.PATH,
   HOME: dir,
   LANG: "en_US.UTF-8",
@@ -114,7 +137,9 @@ function child(cmd: string, args: string[]) {
   p.stderr.resume();
   return p;
 }
-const browser = await chromium.launch({ channel: "chrome" });
+const browser = await chromium.launch({
+  channel: windows ? "msedge" : "chrome",
+});
 let ws: WebSocket | undefined;
 let cleanup = async () => {};
 try {
@@ -135,13 +160,23 @@ supports_websockets=false
 enabled=false
 `,
   );
-  const engine = child("codex", ["app-server", "--listen", "unix://" + sock]);
-  child(exe, ["hub"]);
+  const engine = child(process.env.MW_CODEX_EXE || "codex", [
+    "app-server",
+    "--listen",
+    direct ? endpoint : "unix://" + sock,
+  ]);
+  if (!direct) child(exe, ["hub"]);
   await until(
-    () => existsSync(sock) && existsSync(join(hubHome, "settings.json")),
+    async () =>
+      direct
+        ? fetch(endpoint.replace("ws:", "http:") + "/health").then(
+            () => true,
+            () => false,
+          )
+        : existsSync(sock) && existsSync(join(hubHome, "settings.json")),
     "runtime",
   );
-  const socket = new WebSocket("ws+unix://" + sock + ":/");
+  const socket = new WebSocket(direct ? endpoint : "ws+unix://" + sock + ":/");
   ws = socket;
   await once(socket, "open");
   let seq = 0;
@@ -181,11 +216,12 @@ enabled=false
   await turn();
   await until(() => !!pending, "active native turn");
   console.log("Original Codex turn in progress");
-  const hubToken = JSON.parse(
-    readFileSync(join(hubHome, "settings.json"), "utf8"),
-  ).cliApiToken;
+  const hubToken = direct
+    ? "unused"
+    : JSON.parse(readFileSync(join(hubHome, "settings.json"), "utf8"))
+        .cliApiToken;
   const key = randomBytes(32).toString("hex");
-  const read = hapi(env.HAPI_API_URL, hubToken);
+  const read = direct ? async () => [] : hapi(env.HAPI_API_URL, hubToken);
   const app = createApp({
     key,
     read,
@@ -205,7 +241,12 @@ enabled=false
     await ingress.close();
     await app.close();
   };
-  const admin = await (await browser.newContext()).newPage();
+  const admin = await (
+    await browser.newContext({
+      viewport: { width: windows ? 820 : 390, height: 844 },
+      hasTouch: true,
+    })
+  ).newPage();
   admin.setDefaultTimeout(12000);
   await admin.goto(base);
   await admin.getByLabel("访问密钥").fill(key);
@@ -216,7 +257,14 @@ enabled=false
     env.HAPI_HOME = join(dir, "clean");
     env.MULTIWORK_HAPI_BIN = "";
   }
-  const agent = child(resolve("artifacts/osx-arm64/MultiWork"), []);
+  const agent = child(
+    resolve(
+      windows
+        ? "artifacts/win-x64/MultiWork.exe"
+        : "artifacts/osx-arm64/MultiWork",
+    ),
+    [],
+  );
   let output = "";
   agent.stdout.on("data", (chunk) => {
     output += chunk.toString();
@@ -254,7 +302,9 @@ enabled=false
   assert.ok((await rpc("thread/loaded/list", {})).data.includes(threadId));
   const card = admin.locator(".peer");
   await card
-    .getByText(embedded ? /内置 HAPI · 发送任务/ : /管理 work/)
+    .getByText(
+      direct ? /Codex 原线程/ : embedded ? /内置 HAPI · 发送任务/ : /管理 work/,
+    )
     .waitFor();
   assert.equal(
     await card.getByText(/AnyDesk/).getAttribute("href"),
@@ -266,6 +316,24 @@ enabled=false
     (await card.getByText(/控制 Test Host/).getAttribute("href")) ?? "",
     /viewmode=11/,
   );
+  if (direct) {
+    const { peers } = await (
+      await admin.request.get(base + "/api/v1/snapshot")
+    ).json();
+    const result = await admin.request.post(
+      base + "/api/v1/peers/" + peers[0].id + "/message",
+      {
+        headers: { origin: base },
+        data: {
+          session: peers[0].capabilities.attached[0],
+          text: "MUST_NOT_INTERRUPT",
+        },
+      },
+    );
+    assert.equal(result.status(), 502);
+    assert.equal(completed, 0);
+    console.log("PASS busy original thread refused follow-up");
+  }
   finish();
   await until(() => completed === 1, "first turn finish");
   assert.ok(
@@ -281,7 +349,7 @@ enabled=false
     await card.getByText("MW_TEST_PASS").waitFor();
     await card.getByLabel("后续任务").fill("TERMINAL_CONTINUITY_PROBE");
     await card.getByText("发送至原线程").click();
-    await card.getByText(/HAPI 已接收/).waitFor();
+    await card.getByText(direct ? /Codex 已接收/ : /HAPI 已接收/).waitFor();
   } else {
     const link = await card.getByText(/管理 work/).getAttribute("href");
     assert.ok(link);
@@ -317,7 +385,7 @@ enabled=false
       await rpc("thread/read", { threadId, includeTurns: true }),
     ).includes("TERMINAL_CONTINUITY_PROBE"),
   );
-  console.log("PASS HAPI follow-up on the original Codex thread");
+  console.log("PASS follow-up on the original Codex thread");
   const sender = await browser.newPage();
   const url = output.match(/http:\/\/127\.0\.0\.1:\d+\/#[A-F0-9]+/)?.[0];
   assert.ok(url);
@@ -328,7 +396,9 @@ enabled=false
  canvas.width=320;canvas.height=180
  const ctx=canvas.getContext('2d')
  setInterval(()=>{ctx.fillStyle='#2574ef';ctx.fillRect(0,0,320,180);ctx.fillStyle='#fff';ctx.fillText(String(Date.now()),10,30)},100)
- return canvas.captureStream(10)
+ const stream=canvas.captureStream(10);
+ stream.getVideoTracks()[0].getSettings=()=>({displaySurface:'monitor'});
+ return stream
  }})
  })()`);
   await sender.goto(url);
@@ -341,13 +411,35 @@ enabled=false
     undefined,
     { timeout: 15000 },
   );
+  sender.on("dialog", (d) => void d.accept());
+  await sender.getByText("允许控制 10 分钟").click();
+  await admin.getByText(/已授权控制/).waitFor();
+  await admin.locator(".screen img").tap();
+  await waitFor("TEST input tap");
+  await admin.getByLabel("远程文字").fill("触控测试");
+  await admin.getByText("输入文字", { exact: true }).click();
+  await waitFor("TEST input text");
+  await sender.getByText("撤销控制", { exact: true }).click();
+  await admin.getByLabel("远程文字").waitFor({ state: "detached" });
+  console.log(
+    "PASS touch viewer, opt-in input, local revoke (simulated native sink)",
+  );
   await sender.getByText("停止共享").click();
   await admin.locator(".screen img").waitFor({ state: "detached" });
   console.log(
     "PASS two browser contexts, actual HTTPS image transfer and local stop",
   );
   const done = once(agent, "exit");
-  agent.kill("SIGTERM");
+  if (direct) {
+    const { peers } = await (
+      await admin.request.get(base + "/api/v1/snapshot")
+    ).json();
+    const result = await admin.request.post(
+      base + "/api/v1/peers/" + peers[0].id + "/revoke",
+      { headers: { origin: base } },
+    );
+    assert.equal(result.status(), 204);
+  } else agent.kill("SIGTERM");
   await done;
   assert.equal(engine.exitCode, null);
   await turn();
@@ -364,5 +456,5 @@ enabled=false
   await browser.close();
   await cleanup();
   await wait(400);
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
 }

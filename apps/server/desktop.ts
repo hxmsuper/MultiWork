@@ -1,7 +1,28 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 
-// Volatile read-only preview. No recording, arbitrary operations or input channel.
+// Volatile, single viewer. Each grant belongs to the current local sharing page.
+const input = z.discriminatedUnion("kind", [
+  z
+    .object({
+      kind: z.literal("tap"),
+      x: z.number().min(0).max(1),
+      y: z.number().min(0).max(1),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("text"),
+      text: z
+        .string()
+        .min(1)
+        .max(160)
+        .regex(/^[^\p{Cc}]+$/u),
+    })
+    .strict(),
+  z.object({ kind: z.literal("enter") }).strict(),
+  z.object({ kind: z.literal("backspace") }).strict(),
+]);
 type Share = {
   id: string;
   sourceAt: number;
@@ -9,10 +30,13 @@ type Share = {
   viewer?: string;
   frame?: string;
   revision: number;
+  grant?: string;
+  pending?: { at: number; event: z.infer<typeof input> };
 };
 const request = z.object({
   action: z.enum(["start", "update", "stop"]),
   id: z.string().uuid(),
+  grant: z.string().uuid().optional(),
   frame: z
     .string()
     .max(480000)
@@ -70,10 +94,18 @@ export function desktop(
       s.frame = m.frame;
       s.revision++;
     }
-    return { viewing: !!s.viewer };
+    if (s.grant !== m.grant) s.pending = undefined;
+    s.grant = s.viewer && m.frame ? m.grant : undefined;
+    const event =
+      s.grant && s.pending && Date.now() - s.pending.at < 1400
+        ? s.pending.event
+        : undefined;
+    s.pending = undefined;
+    return { viewing: !!s.viewer, event };
   });
   const viewer = z.object({
-    action: z.enum(["read", "stop"]),
+    action: z.enum(["read", "stop", "input"]),
+    event: input.optional(),
     viewer: z.string().uuid(),
     revision: z.number().int(),
   });
@@ -87,6 +119,20 @@ export function desktop(
       if (!data.success) return res.code(400).send();
       const m = data.data;
       if (s.viewer && m.viewer !== s.viewer) return res.code(409).send();
+      if (m.action === "input") {
+        if (!s.grant || !s.viewer || !s.frame || !m.event)
+          return res.code(403).send();
+        if (
+          m.revision < 1 ||
+          m.revision > s.revision ||
+          s.revision - m.revision > 3 ||
+          Date.now() - s.sourceAt > 1800 ||
+          s.pending
+        )
+          return res.code(409).send();
+        s.pending = { at: Date.now(), event: m.event };
+        return { queued: true };
+      }
       if (m.action === "stop") {
         if (!s.viewer) return res.code(403).send();
         close(peer);
@@ -95,6 +141,7 @@ export function desktop(
       s.viewer = m.viewer;
       s.viewerAt = Date.now();
       return {
+        control: !!s.grant,
         revision: s.revision,
         frame: m.revision === s.revision ? undefined : s.frame,
       };

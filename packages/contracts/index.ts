@@ -26,6 +26,7 @@ export type Snapshot = {
     capabilities?: {
       machineId?: string;
       attached?: string[];
+      direct?: boolean;
       embedded?: boolean;
       following?: string[];
       rustdesk?: string;

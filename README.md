@@ -14,13 +14,13 @@ MultiWork 是一个开源、可自托管的项目。控制端和执行端是两�
 
 [下载安装包](https://github.com/hxmsuper/MultiWork/releases) · Windows x64 / macOS Apple 芯片
 
-连接助手自带 HAPI 和 RustDesk。Mac 上兼容的已加载线程可以在授权后通过工作台发送任务。Windows 独立会话支持按记录只读跟踪最新回复，键鼠操作通过 RustDesk 留在原窗口。
+连接助手自带 HAPI 和 RustDesk。Mac 上兼容的已加载线程可以在授权后通过工作台发送任务。Windows 已经开放本机 WebSocket 的 Codex app-server 支持原线程接入。无共享接口的会话可只读跟踪，或通过手机和平板浏览器获得本机授权后操作原窗口。
 
 [安装连接助手并使用一次性配对码](docs/PAIRING.md)。设备状态、Codex 会话控制和远程桌面分别授权。
 
 ## 接入真实 Codex 会话
 
-当前版本 0.5.0-alpha.1。支持 HAPI 会话汇总、待办、搜索、多屏独立窗口、私网 HTTPS，以及可选 MeshCentral 清单与远程桌面跳转。管理电脑准备 Node.js 22 和 npm。外部 HAPI Hub 可选。
+当前版本 0.6.0-alpha.1。支持 HAPI 会话汇总、待办、搜索、多屏独立窗口、私网 HTTPS，以及可选 MeshCentral 清单与远程桌面跳转。管理电脑准备 Node.js 22 和 npm。外部 HAPI Hub 可选。
 
 ```sh
 npm ci

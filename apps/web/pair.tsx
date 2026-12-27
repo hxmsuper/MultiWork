@@ -206,6 +206,7 @@ export function Pair({
                       key={id}
                       peer={p.id}
                       id={id}
+                      direct={cap.direct}
                       write={!!cap.embedded && !!cap.attached?.includes(id)}
                     />
                   ))}

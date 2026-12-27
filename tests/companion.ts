@@ -91,7 +91,11 @@ try {
   );
   const returning = launch([]);
   const done = once(returning, "close");
-  returning.stdin.end("n\ny\n1\na\ny\n123456789\nn\n");
+  returning.stdin.end(
+    process.platform === "win32"
+      ? "n\ny\n\n1\na\ny\n123456789\nn\n"
+      : "n\ny\n1\na\ny\n123456789\nn\n",
+  );
   try {
     const timeout = Date.now() + 15000;
     while (true) {
