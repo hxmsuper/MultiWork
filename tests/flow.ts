@@ -3,6 +3,7 @@ import { gateway } from "../apps/server/lan.ts";
 import { hapi } from "../packages/connectors/hapi.ts";
 import { chromium } from "playwright-core";
 import {
+  readdirSync,
   mkdtempSync,
   writeFileSync,
   mkdirSync,
@@ -202,14 +203,28 @@ enabled=false
   const engine = child(process.env.MW_CODEX_EXE || "codex", [
     "app-server",
     "--listen",
-    local ? "unix://" : direct ? endpoint : "unix://" + sock,
+    local ? "unix://" + sock : direct ? endpoint : "unix://" + sock,
   ]);
-  if (local) engine.stderr.pipe(process.stderr);
+  if (local) {
+    engine.stderr.pipe(process.stderr);
+    engine.stdout.pipe(process.stdout);
+    if (windows) {
+      await wait(2200);
+      console.log(
+        "Private test endpoint",
+        engine.exitCode,
+        readdirSync(home, { recursive: true }).filter((x) =>
+          String(x).includes("sock"),
+        ),
+      );
+      assert.equal(engine.exitCode, null);
+    }
+  }
   if (!direct) child(exe, ["hub"]);
   await until(
     async () =>
       local
-        ? existsSync(sock)
+        ? windows || existsSync(sock)
         : direct
           ? fetch(endpoint.replace("ws:", "http:") + "/health").then(
               () => true,
