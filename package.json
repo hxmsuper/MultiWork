@@ -1,0 +1,28 @@
+{
+  "name": "multiwork",
+  "version": "0.1.0-demo.1",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && esbuild apps/web/main.tsx --bundle --minify --outdir=dist",
+    "start": "tsx apps/server/start.ts",
+    "dev": "npm run build && npm start",
+    "test": "tsx --test tests/*.test.ts",
+    "test:browser": "tsx tests/browser.ts"
+  },
+  "dependencies": {
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.28.2",
+    "fastify": "^5.12.10",
+    "lucide-react": "^1.96.0",
+    "playwright-core": "^1.66.1",
+    "prettier": "^3.10.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3"
+  }
+}
