@@ -87,6 +87,7 @@ async function port(server: ReturnType<typeof createServer>) {
 const placeholder = createServer(),
   hubPort = await port(placeholder);
 await new Promise<void>((r) => placeholder.close(() => r()));
+const embedded = process.env.MW_EMBEDDED === "1";
 const env = {
   PATH: process.env.PATH,
   HOME: dir,
@@ -211,6 +212,10 @@ enabled=false
   await admin.getByRole("button", { name: "登录" }).click();
   await admin.getByText("添加电脑").click();
   const code = (await admin.getByLabel("配对码").inputValue()).split("#")[1];
+  if (embedded) {
+    env.HAPI_HOME = join(dir, "clean");
+    env.MULTIWORK_HAPI_BIN = "";
+  }
   const agent = child(resolve("artifacts/osx-arm64/MultiWork"), []);
   let output = "";
   agent.stdout.on("data", (chunk) => {
@@ -235,10 +240,11 @@ enabled=false
         ingress.fingerprint +
         "\nPaired Mac\nn\ny\n",
     );
+    if (!embedded) agent.stdin.write("y\n");
     await waitFor("仅连接指定编号");
     agent.stdin.write("1\n");
     await waitFor("已附加第");
-    agent.stdin.write("y\n123456789\ny\n");
+    agent.stdin.write("a\ny\n123456789\ny\n");
     await waitFor("连接正常");
   } catch (e) {
     console.error(output.replace(/http[^\s]+/g, "[origin]"));
@@ -247,7 +253,9 @@ enabled=false
   assert.equal(completed, 0);
   assert.ok((await rpc("thread/loaded/list", {})).data.includes(threadId));
   const card = admin.locator(".peer");
-  await card.getByText(/管理 work/).waitFor();
+  await card
+    .getByText(embedded ? /内置 HAPI · 发送任务/ : /管理 work/)
+    .waitFor();
   assert.equal(
     await card.getByText(/AnyDesk/).getAttribute("href"),
     "anydesk:123456789",
@@ -268,31 +276,39 @@ enabled=false
   console.log(
     "PASS live attach while busy, same thread completed, provider binding",
   );
-  const link = await card.getByText(/管理 work/).getAttribute("href");
-  assert.ok(link);
-  assert.equal(new URL(link).origin, env.HAPI_API_URL);
-  const session = new URL(link).pathname.split("/").at(-1);
-  const auth = await fetch(env.HAPI_API_URL + "/api/auth", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ accessToken: hubToken }),
-  });
-  const credential = (await auth.json()).token;
-  const send = await fetch(
-    env.HAPI_API_URL + "/api/sessions/" + session + "/messages",
-    {
+  if (embedded) {
+    await card.locator(".thread summary").click();
+    await card.getByText("MW_TEST_PASS").waitFor();
+    await card.getByLabel("后续任务").fill("TERMINAL_CONTINUITY_PROBE");
+    await card.getByText("发送至原线程").click();
+    await card.getByText(/HAPI 已接收/).waitFor();
+  } else {
+    const link = await card.getByText(/管理 work/).getAttribute("href");
+    assert.ok(link);
+    assert.equal(new URL(link).origin, env.HAPI_API_URL);
+    const session = new URL(link).pathname.split("/").at(-1);
+    const auth = await fetch(env.HAPI_API_URL + "/api/auth", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        authorization: "Bearer " + credential,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accessToken: hubToken }),
+    });
+    const credential = (await auth.json()).token;
+    const send = await fetch(
+      env.HAPI_API_URL + "/api/sessions/" + session + "/messages",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          authorization: "Bearer " + credential,
+        },
+        body: JSON.stringify({
+          text: "TERMINAL_CONTINUITY_PROBE",
+          localId: randomUUID(),
+        }),
       },
-      body: JSON.stringify({
-        text: "TERMINAL_CONTINUITY_PROBE",
-        localId: randomUUID(),
-      }),
-    },
-  );
-  assert.equal(send.status, 200);
+    );
+    assert.equal(send.status, 200);
+  }
   await until(() => !!pending, "HAPI follow-up");
   finish();
   await until(() => completed === 2, "follow-up complete");

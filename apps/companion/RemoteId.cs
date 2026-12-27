@@ -3,6 +3,27 @@ using System.Text.RegularExpressions;
 
 internal static class RemoteId
 {
+    public static async Task<string?> RustDesk()
+    {
+        var exe = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "RustDesk.exe" : "RustDesk.app/Contents/MacOS/RustDesk");
+        try
+        {
+            if (!File.Exists(exe)) throw new IOException();
+            using var app = Process.Start(new ProcessStartInfo(exe) { UseShellExecute = false });
+            await Task.Delay(1800);
+            using var query = Process.Start(new ProcessStartInfo(exe, "--get-id") { RedirectStandardOutput = true, UseShellExecute = false });
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            if (query != null)
+            {
+                var value = await query.StandardOutput.ReadLineAsync(timeout.Token);
+                if (Valid(value)) { Console.WriteLine("已共享 RustDesk ID，请核对每次连接请求。"); return value!.Replace(" ", "").Trim(); }
+            }
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException or System.ComponentModel.Win32Exception) { }
+        Console.Write("未自动取得 ID。输入 RustDesk 窗口中的本机数字 ID，回车跳过。切勿输入密码：");
+        var id = Console.ReadLine();
+        return Valid(id) ? id!.Replace(" ", "").Trim() : null;
+    }
     public static async Task<string?> Select()
     {
         Console.Write("③ AnyDesk：输入 y 授权从本机客户端读取并共享数字 ID，或直接输入 ID（不要输入密码）。回车跳过：");

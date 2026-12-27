@@ -9,11 +9,13 @@ const config = z.object({
     .optional(),
   key: z.string(),
   publicOrigin: z.string().optional(),
-  hapi: z.object({
-    api: z.string(),
-    web: z.string().optional(),
-    token: z.string().min(1),
-  }),
+  hapi: z
+    .object({
+      api: z.string(),
+      web: z.string().optional(),
+      token: z.string().min(1),
+    })
+    .optional(),
   mesh: z
     .object({
       api: z.string(),
@@ -56,7 +58,9 @@ const app = createApp(
         meshInvite: c.mesh?.invite,
         peersFile: file + ".devices.local.json",
         publicOrigin: c.publicOrigin,
-        read: hapi(c.hapi.api, c.hapi.token, c.hapi.web),
+        read: c.hapi
+          ? hapi(c.hapi.api, c.hapi.token, c.hapi.web)
+          : async () => [],
         readMesh: c.mesh
           ? mesh(
               c.mesh.api,

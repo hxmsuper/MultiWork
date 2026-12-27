@@ -1,0 +1,108 @@
+import type { FastifyInstance } from "fastify";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+
+export const reports = z.object({
+  replies: z
+    .array(
+      z.object({
+        id: z.string().uuid(),
+        reply: z.string().max(2001).nullable(),
+      }),
+    )
+    .max(8)
+    .optional(),
+  ack: z.object({ id: z.string().uuid(), accepted: z.boolean() }).nullish(),
+});
+type Pending = {
+  id: string;
+  session: string;
+  text: string;
+  taken: boolean;
+  finish: (code: number) => void;
+};
+export function threads(
+  app: FastifyInstance,
+  canSend: (peer: string, session: string) => boolean,
+) {
+  const pending = new Map<string, Pending>();
+  const latest = new Map<
+    string,
+    { at: number; rows: z.infer<typeof reports>["replies"] }
+  >();
+  function remove(peer: string) {
+    latest.delete(peer);
+    pending.get(peer)?.finish(410);
+  }
+  const timer = setInterval(() => {
+    for (const [id, item] of latest)
+      if (Date.now() - item.at > 20000) remove(id);
+  }, 3000);
+  app.addHook("onClose", async () => {
+    clearInterval(timer);
+    for (const p of pending.values()) p.finish(503);
+    latest.clear();
+  });
+  app.get<{ Params: { peer: string } }>(
+    "/api/v1/peers/:peer/replies",
+    async (req, res) => {
+      const item = latest.get(req.params.peer);
+      if (!item || Date.now() - item.at > 20000) return res.code(410).send();
+      return { replies: item.rows };
+    },
+  );
+  app.post<{ Params: { peer: string } }>(
+    "/api/v1/peers/:peer/message",
+    async (req, res) => {
+      const peer = req.params.peer;
+      const body = z
+        .object({
+          session: z.string().uuid(),
+          text: z.string().trim().min(1).max(4000),
+        })
+        .strict()
+        .safeParse(req.body);
+      if (!body.success) return res.code(400).send();
+      if (!canSend(peer, body.data.session)) return res.code(403).send();
+      if (pending.has(peer)) return res.code(409).send();
+      const code = await new Promise<number>((resolve) => {
+        const timeout = setTimeout(() => finish(504), 18000);
+        function finish(status: number) {
+          clearTimeout(timeout);
+          pending.delete(peer);
+          resolve(status);
+        }
+        pending.set(peer, {
+          ...body.data,
+          id: randomUUID(),
+          taken: false,
+          finish,
+        });
+        res.raw.once("close", () => {
+          if (pending.get(peer)?.finish === finish) finish(410);
+        });
+      });
+      return res.code(code).send();
+    },
+  );
+  return {
+    remove,
+    report(peer: string, data: z.infer<typeof reports>) {
+      if (data.replies?.length)
+        latest.set(peer, { at: Date.now(), rows: data.replies });
+      else latest.delete(peer);
+      const p = pending.get(peer);
+      if (!p) return;
+      if (!canSend(peer, p.session)) {
+        p.finish(410);
+        return;
+      }
+      if (p.taken) {
+        if (data.ack?.id === p.id) p.finish(data.ack.accepted ? 204 : 502);
+        return;
+      }
+      p.taken = true;
+      return { id: p.id, session: p.session, text: p.text };
+    },
+  };
+}

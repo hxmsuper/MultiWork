@@ -1,3 +1,9 @@
+# 0.5.0-alpha.1 验收
+
+沿用以下构建与测试命令。新增 1 项服务端测试，验证按设备和线程限制投递、拒绝伪造 ID、单次交付、回复不进入快照以及撤销。给 flow.ts 加 MW_EMBEDDED=1 时，助手使用空 HAPI 目录和随包二进制，在工作台直接发出后续任务，使用本地模型响应验证原线程。两种模式均已在 Mac 验证。
+
+tests/companion.ts 使用合成的 Codex 追加日志，覆盖用户输入过滤、半行忽略、最新回复更新和只读限制。MultiWork --check-hub 验证随包 Hub 的回环启动、认证与清理。未执行物理 Windows Codex 桌面接管或跨电脑 RustDesk 键鼠测试。
+
 # 0.4.0-alpha.1 验收记录
 
 - 构建后执行 `npm test`（11 项）、`npm run test:browser` 和已配置本机服务的 `MW_REAL=1 node --import tsx tests/live-browser.ts`，均通过。

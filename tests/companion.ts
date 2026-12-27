@@ -29,23 +29,26 @@ try {
     join(dir, "sessions", "rollout-example.jsonl"),
     "private content",
   );
-  const launch=(args:string[])=>spawn(
-    process.platform === "win32"
-      ? "./artifacts/win-x64/MultiWork.exe"
-      : "./artifacts/osx-arm64/MultiWork",
-    args,
-    {
-      env: {
-        ...process.env,
-        HOME: dir,HAPI_HOME:join(dir,"isolated-hapi"),MULTIWORK_BROWSER_TEST:"1",
-        XDG_DATA_HOME: dir,
-        MULTIWORK_DEVICE_HOME: dir,
-        CODEX_HOME: dir,
-        DOTNET_BUNDLE_EXTRACT_BASE_DIR: dir,
+  const launch = (args: string[]) =>
+    spawn(
+      process.platform === "win32"
+        ? "./artifacts/win-x64/MultiWork.exe"
+        : "./artifacts/osx-arm64/MultiWork",
+      args,
+      {
+        env: {
+          ...process.env,
+          HOME: dir,
+          HAPI_HOME: join(dir, "isolated-hapi"),
+          MULTIWORK_BROWSER_TEST: "1",
+          XDG_DATA_HOME: dir,
+          MULTIWORK_DEVICE_HOME: dir,
+          CODEX_HOME: dir,
+          DOTNET_BUNDLE_EXTRACT_BASE_DIR: dir,
+        },
       },
-    },
-  );
-  const proc=launch(["--once"])
+    );
+  const proc = launch(["--once"]);
   const closed = once(proc, "close");
   proc.stdout.pipe(process.stdout);
   proc.stderr.pipe(process.stderr);
@@ -66,29 +69,91 @@ try {
   assert.ok(snap.peers[0].seen > 0);
   assert.doesNotMatch(JSON.stringify(snap), /rollout-example|private content/);
   console.log("PASS native companion pairing and heartbeat");
-  const returning=launch([])
-  const done=once(returning,'close')
-  returning.stdin.end("n\ny\ny\n123456789\nn\n")
-  try{
-    const timeout=Date.now()+15000
-    while(true){
-      const data=await (await fetch(origin+'/api/v1/snapshot',{headers:{cookie}})).json()
-      if(data.peers[0].capabilities?.anydesk==='123456789'){
-        assert.equal(data.peers[0].recent,null)
-        assert.equal(data.peers[0].capabilities.mesh,true)
-        assert.equal(data.peers[0].capabilities.codex,'notConfigured')
-        break
+  const thread = "5a1f9fea-1c82-45ee-a5d3-0b1db18a2e37";
+  const log = join(dir, "sessions", "rollout-test-" + thread + ".jsonl");
+  const line = (message: string) =>
+    JSON.stringify({
+      type: "event_msg",
+      payload: { type: "agent_message", message },
+    }) + "\n";
+  writeFileSync(
+    log,
+    line("first") +
+      JSON.stringify({
+        type: "response_item",
+        payload: {
+          type: "message",
+          role: "user",
+          content: [{ type: "output_text", text: "private content" }],
+        },
+      }) +
+      "\n",
+  );
+  const returning = launch([]);
+  const done = once(returning, "close");
+  returning.stdin.end("n\ny\n1\na\ny\n123456789\nn\n");
+  try {
+    const timeout = Date.now() + 15000;
+    while (true) {
+      const data = await (
+        await fetch(origin + "/api/v1/snapshot", { headers: { cookie } })
+      ).json();
+      if (data.peers[0].capabilities?.anydesk === "123456789") {
+        assert.equal(data.peers[0].recent, null);
+        assert.equal(data.peers[0].capabilities.mesh, true);
+        assert.equal(data.peers[0].capabilities.codex, "noEndpoint");
+        assert.deepEqual(data.peers[0].capabilities.following, [thread]);
+        assert.doesNotMatch(JSON.stringify(data), /first|private content/);
+        const base = origin + "/api/v1/peers/" + snap.peers[0].id;
+        const read = async () =>
+          (
+            await (
+              await fetch(base + "/replies", { headers: { cookie } })
+            ).json()
+          ).replies[0].reply;
+        assert.equal(await read(), "first");
+        assert.equal((await fetch(base + "/replies")).status, 401);
+        assert.equal(
+          (
+            await fetch(base + "/message", {
+              method: "POST",
+              headers: { cookie, origin, "content-type": "application/json" },
+              body: JSON.stringify({ session: thread, text: "blocked" }),
+            })
+          ).status,
+          403,
+        );
+        writeFileSync(log, line("second") + '{"type":"event_msg"', {
+          flag: "a",
+        });
+        while ((await read()) !== "second") {
+          assert.ok(Date.now() < timeout);
+          await new Promise((r) => setTimeout(r, 200));
+        }
+        console.log("PASS live read-only follow without sharing prompts");
+        break;
       }
-      assert.ok(Date.now()<timeout&&returning.exitCode===null,'Returning helper did not submit grants')
-      await new Promise(resolve=>setTimeout(resolve,150))
+      assert.ok(
+        Date.now() < timeout && returning.exitCode === null,
+        "Returning helper did not submit grants",
+      );
+      await new Promise((resolve) => setTimeout(resolve, 150));
     }
-    const revoke=await fetch(origin+'/api/v1/peers/'+snap.peers[0].id+'/revoke',{method:'POST',headers:{cookie,origin}})
-    assert.equal(revoke.status,204)
-    const result=await Promise.race([done,new Promise<never>((_,reject)=>setTimeout(()=>reject(Error('revocation timeout')),17000).unref())])
-    assert.equal(result[0],0)
-    console.log('PASS consent, re-pair avoidance, and revocation')
-  }finally{
-    if(returning.exitCode===null)returning.kill()
+    const revoke = await fetch(
+      origin + "/api/v1/peers/" + snap.peers[0].id + "/revoke",
+      { method: "POST", headers: { cookie, origin } },
+    );
+    assert.equal(revoke.status, 204);
+    const result = await Promise.race([
+      done,
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(Error("revocation timeout")), 17000).unref(),
+      ),
+    ]);
+    assert.equal(result[0], 0);
+    console.log("PASS consent, re-pair avoidance, and revocation");
+  } finally {
+    if (returning.exitCode === null) returning.kill();
   }
 } finally {
   await gatewayTest.close();

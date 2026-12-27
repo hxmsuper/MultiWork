@@ -6,17 +6,27 @@ using System.Text.RegularExpressions;
 // The external engine remains owned by Codex. We track only the HAPI clients we start.
 sealed class Bridge : IDisposable
 {
-    private readonly List<(Process Worker, string Session)> workers = new();
+    private readonly List<(Process Worker, string Session, string Thread)> workers = new();
     private readonly string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     private string? machine;
+    private LocalHub? hub;
+    private readonly Follow follow = new();
+    public bool HasReplies => follow.Ids.Length > 0;
+    public object[] Replies() => follow.Read();
+    public bool Embedded => hub != null && workers.Any(x => !x.Worker.HasExited);
+    public async Task<bool> Send(string session, string text, string localId)
+    {
+        if (hub == null || text.Length is < 1 or > 4000 || !Guid.TryParseExact(localId, "D", out _) || !workers.Any(x => x.Session == session && !x.Worker.HasExited)) return false;
+        try { return await hub.Send(session, text, localId); } catch { return false; }
+    }
     private string status = "off";
-    public object State(string? anydesk, bool mesh)
+    public object State(string? anydesk, bool mesh, string? rustdesk)
     {
         var live = workers.Where(x => !x.Worker.HasExited).Select(x => x.Session).ToArray();
-        return new { machineId = machine, attached = live, codex = status == "linked" && live.Length == 0 ? "failed" : status, anydesk, mesh };
+        return new { machineId = machine, attached = live, codex = status == "linked" && live.Length == 0 ? "failed" : status, anydesk, mesh, rustdesk, embedded = Embedded, following = follow.Ids };
     }
 
-    private static Process Start(string exe, params string[] arguments)
+    private Process Start(string exe, params string[] arguments)
     {
         var info = new ProcessStartInfo(exe)
         {
@@ -26,6 +36,7 @@ sealed class Bridge : IDisposable
             RedirectStandardError = true
         };
         info.Environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + Environment.GetEnvironmentVariable("PATH");
+        if (hub != null) hub.Configure(info);
         foreach (var arg in arguments) info.ArgumentList.Add(arg);
         var child = Process.Start(info) ?? throw new IOException();
         child.StandardInput.Close();
@@ -44,32 +55,38 @@ sealed class Bridge : IDisposable
         var settings = Path.Combine(path, "settings.json");
         try
         {
-            if (!File.Exists(settings))
+            var codex = Environment.GetEnvironmentVariable("CODEX_HOME") ?? Path.Combine(home, ".codex");
+            bool embedded = true;
+            if (File.Exists(settings))
             {
-                Console.WriteLine("未找到本机 HAPI 配置。请使用已有窗口的桌面共享，或先在本机登录同一 HAPI Hub。");
-                return;
+                Console.Write("发现已有 HAPI。输入 y 复用原 Hub，回车使用隔离模式（Windows 可跟踪原窗口）：");
+                embedded = !string.Equals(Console.ReadLine()?.Trim(), "y", StringComparison.OrdinalIgnoreCase);
             }
-            using var doc = JsonDocument.Parse(File.ReadAllText(settings));
-            machine = Id(doc.RootElement, "machineId");
-            status = machine == null ? "notConfigured" : "hub";
+            string api = "http://localhost:3006";
+            if (!embedded)
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(settings));
+                machine = Id(doc.RootElement, "machineId");
+                api = Environment.GetEnvironmentVariable("HAPI_API_URL") ?? (doc.RootElement.TryGetProperty("apiUrl", out var target) ? target.GetString() : null) ?? api;
+            }
+            status = machine == null ? "noEndpoint" : "hub";
             if (!OperatingSystem.IsMacOS())
             {
-                Console.WriteLine("已关联本机 HAPI 机器标识。当前平台的独立 Codex 窗口请用远程桌面管理。");
+                Console.WriteLine("独立窗口可选择只读跟踪，或通过 RustDesk 操作原窗口。");
+                follow.Select(codex);
                 return;
             }
-            var codex = Environment.GetEnvironmentVariable("CODEX_HOME") ?? Path.Combine(home, ".codex");
             var socket = Environment.GetEnvironmentVariable("MULTIWORK_CODEX_SOCKET") ?? Path.Combine(codex, "app-server-control", "app-server-control.sock");
             if (!Path.IsPathFullyQualified(socket) || !File.Exists(socket))
             {
                 if (machine == null) status = "noEndpoint";
-                Console.WriteLine("未发现已有共享接口，保留原窗口。已受 HAPI 管理的会话仍可使用。");
+                follow.Select(codex); Console.WriteLine("未发现已有共享接口，保留原窗口。已受 HAPI 管理的会话仍可使用。");
                 return;
             }
-            var exe = new[] { Environment.GetEnvironmentVariable("MULTIWORK_HAPI_BIN"), "/opt/homebrew/bin/hapi", "/usr/local/bin/hapi", Path.Combine(home, ".local/bin/hapi") }
+            var exe = new[] { Environment.GetEnvironmentVariable("MULTIWORK_HAPI_BIN"), LocalHub.Binary, "/opt/homebrew/bin/hapi", "/usr/local/bin/hapi", Path.Combine(home, ".local/bin/hapi") }
                 .FirstOrDefault(x => !string.IsNullOrEmpty(x) && Path.IsPathFullyQualified(x) && File.Exists(x));
             if (exe == null) { status = "notConfigured"; Console.WriteLine("未找到 HAPI CLI。可设置 MULTIWORK_HAPI_BIN。"); return; }
-            var api = Environment.GetEnvironmentVariable("HAPI_API_URL") ?? (doc.RootElement.TryGetProperty("apiUrl", out var target) ? target.GetString() : null) ?? "http://localhost:3006";
-            if (!Uri.TryCreate(api, UriKind.Absolute, out var hub) || !(hub.Scheme == "https" || (hub.IsLoopback && hub.Scheme == "http"))) throw new InvalidDataException();
+            if (!Uri.TryCreate(api, UriKind.Absolute, out var endpoint) || !(endpoint.Scheme == "https" || (endpoint.IsLoopback && endpoint.Scheme == "http"))) throw new InvalidDataException();
             var roots = new List<string>();
             using (var list = Start(exe, "attach", "--socket", socket, "--list"))
             {
@@ -91,10 +108,11 @@ sealed class Bridge : IDisposable
                 }
                 finally { if (!list.HasExited) list.Kill(); }
             }
-            if (roots.Count == 0) { status = "notLoaded"; Console.WriteLine("没有符合条件的已加载主线程。"); return; }
-            Console.WriteLine($"选择后，该线程的历史、消息和审批会共享给已登录的 HAPI Hub {hub.Authority}。");
+            if (roots.Count == 0) { follow.Select(codex); status = "notLoaded"; Console.WriteLine("没有符合条件的已加载主线程。"); return; }
+            Console.WriteLine(embedded ? "选择后，内置 HAPI 在本机临时运行。工作台可查看所选线程最新回复并发送任务，可能触发文件修改等操作。仅授权可信工作台。" : $"选择后，该线程的历史、消息和审批会共享给已登录的 HAPI Hub {endpoint.Authority}。");
             Console.Write("仅连接指定编号（逗号分隔，最多 8 个，回车跳过）：");
-            var selected = (Console.ReadLine() ?? "").Split(',').Select(v => int.TryParse(v, out var n) ? n : 0).Where(n => n > 0 && n <= roots.Count).Distinct().Take(8);
+            var selected = (Console.ReadLine() ?? "").Split(',').Select(v => int.TryParse(v, out var n) ? n : 0).Where(n => n > 0 && n <= roots.Count).Distinct().Take(8).ToArray();
+            if (embedded && selected.Length > 0) { hub = new LocalHub(); await hub.Start(); }
             foreach (var n in selected)
             {
                 var worker = Start(exe, "attach", roots[n - 1], "--socket", socket);
@@ -105,7 +123,7 @@ sealed class Bridge : IDisposable
                     {
                         var match = Regex.Match(line, @"Attached HAPI session: ([a-fA-F0-9-]{36})");
                         if (!match.Success || !Guid.TryParse(match.Groups[1].Value, out var id)) continue;
-                        workers.Add((worker, id.ToString()));
+                        workers.Add((worker, id.ToString(), roots[n - 1]));
                         _ = worker.StandardOutput.BaseStream.CopyToAsync(Stream.Null);
                         Console.WriteLine($"已附加第 {n} 个线程，原进程继续运行。");
                         break;
@@ -117,6 +135,7 @@ sealed class Bridge : IDisposable
                 }
             }
             if (workers.Count > 0) status = "linked";
+            if (hub != null) follow.Select(codex, workers.Select(x => (x.Session, x.Thread)));
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
@@ -138,5 +157,5 @@ sealed class Bridge : IDisposable
         catch (InvalidOperationException) { }
         finally { worker.Dispose(); }
     }
-    public void Dispose() { foreach (var w in workers) Stop(w.Worker); workers.Clear(); }
+    public void Dispose() { foreach (var w in workers) Stop(w.Worker); workers.Clear(); hub?.Dispose(); }
 }

@@ -1,3 +1,4 @@
+import { threads, reports } from "./thread.ts";
 import { desktop } from "./desktop.ts";
 import { addresses, gateway } from "./lan.ts";
 import type { FastifyInstance } from "fastify";
@@ -23,6 +24,13 @@ const capabilities = z.object({
     .uuid()
     .nullish()
     .transform((x) => x ?? undefined),
+  rustdesk: z
+    .string()
+    .regex(/^[0-9]{6,12}$/)
+    .nullish()
+    .transform((x) => x ?? undefined),
+  embedded: z.boolean().optional(),
+  following: z.array(z.string().uuid()).max(8).optional(),
   attached: z.array(z.string().uuid()).max(8).optional(),
   codex: z
     .enum([
@@ -42,7 +50,7 @@ const capabilities = z.object({
     .transform((x) => x ?? undefined),
   mesh: z.boolean().optional(),
 });
-const activity = z.object({
+const activity = reports.extend({
   capabilities: capabilities.optional(),
   recent: z
     .array(
@@ -70,6 +78,15 @@ export function pairing(
     string,
     { seen: number } & z.infer<typeof activity>
   >();
+  const thread = threads(app, (peer, session) => {
+    const beat = heartbeats.get(peer);
+    return (
+      !!beat &&
+      Date.now() - beat.seen < 20000 &&
+      !!beat.capabilities?.embedded &&
+      !!beat.capabilities.attached?.includes(session)
+    );
+  });
   let invite: { hash: string; expires: number } | undefined;
   const shares = desktop(
     app,
@@ -173,8 +190,16 @@ export function pairing(
     if (!peer) return res.code(401).send();
     const data = activity.safeParse(req.body);
     if (!data.success) return res.code(400).send();
-    heartbeats.set(peer.id, { ...data.data, seen: Date.now() });
+    const { replies, ack, ...state } = data.data;
+    heartbeats.set(peer.id, { ...state, seen: Date.now() });
+    const message = thread.report(peer.id, {
+      replies: replies?.filter((x) =>
+        state.capabilities?.following?.includes(x.id),
+      ),
+      ack,
+    });
     publish();
+    if (message) return message;
     return res.code(204).send();
   });
   app.post<{ Params: { id: string } }>(
@@ -208,6 +233,7 @@ export function pairing(
       const id = req.params.id;
       save(records.filter((x) => x.id !== id));
       heartbeats.delete(id);
+      thread.remove(id);
       shares.close(id);
       return res.code(204).send();
     },

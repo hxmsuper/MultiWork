@@ -9,6 +9,12 @@ Console.OutputEncoding = Encoding.UTF8;
 Console.WriteLine("MultiWork · 设备连接助手");
 var folder = Environment.GetEnvironmentVariable("MULTIWORK_DEVICE_HOME") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MultiWork");
 var file = Path.Combine(folder, "device.json");
+if (args.Contains("--check-hub"))
+{
+    using var check = new LocalHub();
+    await check.Start();
+    return;
+}
 if (args.Contains("--forget"))
 {
     File.Delete(file);
@@ -84,12 +90,13 @@ try
     using var terminate = OperatingSystem.IsMacOS() ? System.Runtime.InteropServices.PosixSignalRegistration.Create(System.Runtime.InteropServices.PosixSignal.SIGTERM, ctx => { ctx.Cancel = true; exit.Cancel(); }) : null;
     using var hangup = OperatingSystem.IsMacOS() ? System.Runtime.InteropServices.PosixSignalRegistration.Create(System.Runtime.InteropServices.PosixSignal.SIGHUP, ctx => { ctx.Cancel = true; exit.Cancel(); }) : null;
     bool mesh = false;
-    string? anydesk = null;
+    string? anydesk = null, rustdesk = null;
+    object? ack = null;
     async Task<bool> Beat()
     {
         var recent = config.Share ? Recent(config.Token) : null;
-        var capabilities = bridge.State(anydesk, mesh);
-        using var result = await client.PostAsJsonAsync(config.Origin + "/agent/heartbeat", new { recent, capabilities }, exit.Token);
+        var capabilities = bridge.State(anydesk, mesh, rustdesk);
+        using var result = await client.PostAsJsonAsync(config.Origin + "/agent/heartbeat", new { recent, capabilities, replies = bridge.Replies(), ack }, exit.Token);
         if (result.StatusCode == HttpStatusCode.Unauthorized)
         {
             File.Delete(file);
@@ -97,6 +104,14 @@ try
             return false;
         }
         result.EnsureSuccessStatusCode();
+        ack = null;
+        if (result.StatusCode == HttpStatusCode.OK && bridge.Embedded)
+        {
+            var msg = await result.Content.ReadFromJsonAsync<JsonElement>();
+            string id = msg.GetProperty("id").GetString()!;
+            bool accepted = await bridge.Send(msg.GetProperty("session").GetString()!, msg.GetProperty("text").GetString()!, id);
+            ack = new { id, accepted };
+        }
         return true;
     }
     while (true)
@@ -111,18 +126,24 @@ try
     }
     if (!once)
     {
-        if (Accept("① 关联本机已有的 HAPI 会话，并检查可无中断附加的 Codex 线程？")) await bridge.Connect();
+        if (Accept("① 接入 Codex？自动使用已有或内置 HAPI，独立窗口可选只读跟踪。")) await bridge.Connect();
         if (!await Beat()) return;
-        mesh = Accept("② 允许工作台为本机绑定 MeshCentral 远程桌面？需要目标机已授权的 MeshAgent。");
-        if (mesh && invitation != null && Uri.TryCreate(invitation, UriKind.Absolute, out var invite) && invite.Scheme == "https" && invite.UserInfo == ""
-          && Accept($"打开 {invite.Authority} 的官方邀请页面以授权安装远控客户端？"))
+        Console.Write("② 远程桌面：y 启动随包 RustDesk 并共享数字 ID（使用第三方网络，每次请在原机核准键鼠权限，退出助手不会关闭 RustDesk），a 使用已有 MeshCentral / AnyDesk，回车跳过：");
+        var desktop = Console.ReadLine()?.Trim().ToLowerInvariant();
+        if (desktop == "y") rustdesk = await RemoteId.RustDesk();
+        if (desktop == "a")
         {
-            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(invite.AbsoluteUri) { UseShellExecute = true }); }
-            catch (System.ComponentModel.Win32Exception) { Console.WriteLine("请在 MeshCentral 原站打开邀请。"); }
+            mesh = Accept("② 允许工作台为本机绑定 MeshCentral 远程桌面？需要目标机已授权的 MeshAgent。");
+            if (mesh && invitation != null && Uri.TryCreate(invitation, UriKind.Absolute, out var invite) && invite.Scheme == "https" && invite.UserInfo == ""
+              && Accept($"打开 {invite.Authority} 的官方邀请页面以授权安装远控客户端？"))
+            {
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(invite.AbsoluteUri) { UseShellExecute = true }); }
+                catch (System.ComponentModel.Win32Exception) { Console.WriteLine("请在 MeshCentral 原站打开邀请。"); }
+            }
+            anydesk = await RemoteId.Select();
         }
-        anydesk = await RemoteId.Select();
         if (!await Beat()) return;
-        if (Accept("④ 打开本机浏览器选择共享窗口？仅共享画面，随时可停止。"))
+        if (Accept("③ 打开本机浏览器选择共享窗口？仅共享画面，随时可停止。"))
         {
             try { await screen.Open(client, config.Origin); }
             catch { Console.WriteLine("无法启动本机浏览器共享。其他连接不受影响。"); }
@@ -138,7 +159,7 @@ try
             {
                 Console.WriteLine("工作台暂不可用，稍后重试。");
             }
-            try { await Task.Delay(8000, exit.Token); } catch (OperationCanceledException) { break; }
+            try { await Task.Delay(bridge.Embedded || bridge.HasReplies ? 1800 : 8000, exit.Token); } catch (OperationCanceledException) { break; }
         }
     }
 }

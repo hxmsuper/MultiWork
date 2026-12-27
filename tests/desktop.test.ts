@@ -177,3 +177,62 @@ test("桌面绑定需要明确授权和已知独立节点；拒绝下发任意�
     await app.close();
   }
 });
+test("内置 Hub 任务仅交付一次，按设备和线程鉴权，撤销清除临时回复", async () => {
+  const { app, admin, create, source, cookie } = await fixture();
+  try {
+    const a = await create(),
+      b = await create(),
+      session = randomUUID();
+    const path = "peers/" + a.id;
+    const beat = (token: string, ack?: object) =>
+      source(
+        token,
+        {
+          recent: null,
+          capabilities: {
+            embedded: true,
+            attached: [session],
+            following: [session],
+            rustdesk: "123456789",
+          },
+          replies: [{ id: session, reply: "only in detail" }],
+          ack,
+        },
+        "heartbeat",
+      );
+    await beat(a.token);
+    assert.equal(
+      (await admin(path + "/message", { session: randomUUID(), text: "x" }))
+        .statusCode,
+      403,
+    );
+    const pending = Promise.resolve(
+      admin(path + "/message", { session, text: "continue" }),
+    );
+    await new Promise((r) => setImmediate(r));
+    assert.equal((await beat(b.token)).statusCode, 204);
+    const delivery = (await beat(a.token)).json();
+    assert.equal(delivery.text, "continue");
+    assert.equal((await beat(a.token)).statusCode, 204);
+    await beat(a.token, { id: delivery.id, accepted: true });
+    assert.equal((await pending).statusCode, 204);
+    const get = (s: string) =>
+      app.inject({ url: "/api/v1/" + s, headers: { cookie } });
+    assert.doesNotMatch((await get("snapshot")).body, /only in detail/);
+    assert.match((await get(path + "/replies")).body, /only in detail/);
+    assert.equal(
+      (
+        await source(
+          a.token,
+          { recent: null, capabilities: { rustdesk: "1234567?evil" } },
+          "heartbeat",
+        )
+      ).statusCode,
+      400,
+    );
+    await admin(path + "/revoke");
+    assert.equal((await get(path + "/replies")).statusCode, 410);
+  } finally {
+    await app.close();
+  }
+});

@@ -14,13 +14,13 @@ MultiWork 是一个开源、可自托管的项目。控制端和执行端是两�
 
 [下载安装包](https://github.com/hxmsuper/MultiWork/releases) · Windows x64 / macOS Apple 芯片
 
-配对后可以在设备卡片打开已授权的 HAPI 会话、查看实时画面，或通过 MeshCentral / AnyDesk 操作原窗口。现有 macOS 原生会话需预先开放兼容的共享接口。Windows 独立会话通过远程桌面操作。
+连接助手自带 HAPI 和 RustDesk。Mac 上兼容的已加载线程可以在授权后通过工作台发送任务。Windows 独立会话支持按记录只读跟踪最新回复，键鼠操作通过 RustDesk 留在原窗口。
 
 [安装连接助手并使用一次性配对码](docs/PAIRING.md)。设备状态、Codex 会话控制和远程桌面分别授权。
 
 ## 接入真实 Codex 会话
 
-当前版本 0.4.0-alpha.1。支持 HAPI 会话汇总、待办、搜索、多屏独立窗口、私网 HTTPS，以及可选 MeshCentral 清单与远程桌面跳转。运行前准备 Node.js 22、npm 和已登录的 HAPI 环境。
+当前版本 0.5.0-alpha.1。支持 HAPI 会话汇总、待办、搜索、多屏独立窗口、私网 HTTPS，以及可选 MeshCentral 清单与远程桌面跳转。管理电脑准备 Node.js 22 和 npm。外部 HAPI Hub 可选。
 
 ```sh
 npm ci
@@ -55,4 +55,4 @@ npm run test:browser
 
 浏览器测试需本机安装 Google Chrome。提交改动时请说明对应需求、复现步骤和测试结果，只使用合成数据。安全问题请通过 GitHub 私密漏洞报告渠道联系维护者，切勿在公开 Issue 中上传凭据、会话或设备信息。
 
-MultiWork 按 [AGPL-3.0-only](LICENSE) 开源。仓库当前未包含 HAPI 或 MeshCentral 的运行时代码。第三方依赖遵循各自许可证。
+MultiWork 按 [AGPL-3.0-only](LICENSE) 开源。发布包包含独立上游程序 [HAPI](https://github.com/tiann/hapi/tree/v0.37.4) 和 [RustDesk](https://github.com/rustdesk/rustdesk/tree/1.5.5)。第三方依赖遵循各自许可证。

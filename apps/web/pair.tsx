@@ -1,3 +1,4 @@
+import { Thread } from "./thread.tsx";
 import { Desktop } from "./desktop.tsx";
 import { useState, useEffect } from "react";
 import type { Snapshot } from "../../packages/contracts/index.ts";
@@ -177,7 +178,7 @@ export function Pair({
             </div>
             {online && cap && (
               <>
-                {cap.codex && cap.codex !== "off" && (
+                {!cap.embedded && cap.codex && cap.codex !== "off" && (
                   <p>
                     Codex ·{" "}
                     {sessions.length
@@ -194,7 +195,26 @@ export function Pair({
                         )[cap.codex] ?? "等待同一 Hub 确认会话")}
                   </p>
                 )}
+                {now - p.seen < 20000 &&
+                  [
+                    ...new Set([
+                      ...(cap.embedded ? (cap.attached ?? []) : []),
+                      ...(cap.following ?? []),
+                    ]),
+                  ].map((id) => (
+                    <Thread
+                      key={id}
+                      peer={p.id}
+                      id={id}
+                      write={!!cap.embedded && !!cap.attached?.includes(id)}
+                    />
+                  ))}
                 <div className="actions">
+                  {cap.rustdesk && (
+                    <a href={"rustdesk://" + cap.rustdesk}>
+                      RustDesk 连接 {cap.rustdesk} ↗
+                    </a>
+                  )}
                   {sessions.map((d) =>
                     canOpen(d.sessionUrl!) ? (
                       <a
