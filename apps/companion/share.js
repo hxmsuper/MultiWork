@@ -90,6 +90,7 @@ function end(message) {
   allow.disabled = true;
   active = null;
   if (session) {
+    disconnect(session);
     session.items.forEach((i) => i.stream.getTracks().forEach((t) => t.stop()));
     session.canvas.width = 0;
     void signal("stop", session.id).catch(() => {});
@@ -102,14 +103,16 @@ function end(message) {
 }
 stop.onclick = () => end("共享已停止");
 window.addEventListener("pagehide", stop.onclick);
-function jpeg(session, previewMode) {
+function jpeg(session, previewMode, fast) {
   const { stream, preview } = session.items[session.screen];
   const canvas = session.canvas;
   const { videoWidth: w, videoHeight: h } = preview;
   if (!w || !h || stream.getVideoTracks()[0].muted) return;
   let scale = previewMode
     ? Math.min(1, 512 / w, 320 / h)
-    : Math.min(1, 1600 / w, 1000 / h);
+    : fast
+      ? Math.min(1, 1280 / w, 720 / h)
+      : Math.min(1, 1600 / w, 1000 / h);
   for (let i = 0; i < 4; i++) {
     canvas.width = Math.round(w * scale);
     canvas.height = Math.round(h * scale);
@@ -117,7 +120,7 @@ function jpeg(session, previewMode) {
       .getContext("2d")
       .drawImage(preview, 0, 0, canvas.width, canvas.height);
     const data = canvas
-      .toDataURL("image/jpeg", previewMode ? 0.52 : 0.78)
+      .toDataURL("image/jpeg", previewMode ? 0.52 : fast ? 0.65 : 0.78)
       .split(",")[1];
     if (data.length <= 480000) return data;
     scale *= 0.7;
@@ -126,7 +129,7 @@ function jpeg(session, previewMode) {
 }
 async function capture(s) {
   const stream = await navigator.mediaDevices.getDisplayMedia({
-    video: true,
+    video: { frameRate: { ideal: 60, max: 60 } },
     audio: false,
     surfaceSwitching: "exclude",
   });
@@ -192,6 +195,84 @@ add.onclick = async () => {
     s.adding = false;
   }
 };
+function disconnect(s) {
+  if (!s.video) return;
+  s.video.pc.close();
+  s.video.track.stop();
+  s.video = undefined;
+}
+async function answer(s, video, offer) {
+  const { pc, track } = video;
+  await pc.setRemoteDescription({ type: "offer", sdp: offer });
+  if (active !== s || s.video !== video) return;
+  const sender = pc.addTrack(track);
+  const params = sender.getParameters();
+  if (params.encodings?.length) {
+    const encoding = params.encodings[0];
+    encoding.maxFramerate = video.fps;
+    encoding.maxBitrate = video.fps === 60 ? 14000000 : 8000000;
+    await sender.setParameters(params).catch(() => {});
+  }
+  await pc.setLocalDescription(await pc.createAnswer());
+  if (pc.iceGatheringState !== "complete")
+    await new Promise((resolve) => {
+      const timeout = setTimeout(resolve, 1800);
+      pc.onicegatheringstatechange = () => {
+        if (pc.iceGatheringState === "complete") {
+          clearTimeout(timeout);
+          resolve();
+        }
+      };
+    });
+  video.answer = pc.localDescription.sdp;
+}
+function syncVideo(s, rtc) {
+  if (s.video && s.video.id !== rtc?.id) disconnect(s);
+  if (!rtc?.offer || s.video || s.failed === rtc.id) return;
+  try {
+    const pc = new RTCPeerConnection({ iceServers: [] });
+    const track = s.items[s.screen].stream.getVideoTracks()[0].clone();
+    const video = (s.video = { id: rtc.id, fps: rtc.fps, pc, track });
+    const fail = () => {
+      if (s.video === video) {
+        s.failed = video.id;
+        disconnect(s);
+      }
+    };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === "failed") fail();
+    };
+    void answer(s, video, rtc.offer).catch(fail);
+  } catch {
+    s.failed = rtc.id;
+    disconnect(s);
+  }
+}
+// A single outstanding wait lets input arrive between heartbeats.
+async function listen(s, ticket, screen) {
+  if (s.waiting || !ticket) return;
+  s.waiting = true;
+  try {
+    while (active === s && ticket === s.ticket && screen === s.screen) {
+      const at = performance.now();
+      const result = await signal("wait", s.id);
+      if (!result.waiting) return;
+      if (
+        result.event &&
+        active === s &&
+        ticket === s.ticket &&
+        screen === s.screen &&
+        monitor(s) &&
+        performance.now() - at < 1400
+      )
+        await signal("input", s.id, undefined, result.event);
+    }
+  } catch {
+    // A normal update also delivers input if the wait failed.
+  } finally {
+    s.waiting = false;
+  }
+}
 start.onclick = async () => {
   start.disabled = true;
   const session = (active = {
@@ -209,6 +290,8 @@ start.onclick = async () => {
       if (session.ticket && !monitor(session)) revoke();
       if (state.target !== undefined && session.items[state.target])
         session.screen = state.target;
+      syncVideo(session, state.rtc);
+      if (state.wait) void listen(session, session.ticket, session.screen);
       add.disabled =
         session.adding || !!session.ticket || session.items.length >= 8;
       allow.disabled =
@@ -228,19 +311,41 @@ start.onclick = async () => {
             ? 850
             : state.profile === "preview"
               ? 1000
-              : 240,
+              : state.fast
+                ? Math.max(
+                    4,
+                    (session.interval ?? 34) -
+                      (performance.now() - (session.sent ?? 0)),
+                  )
+                : 240,
         ),
       );
       if (active !== session) return;
       const ticket = session.ticket,
         at = performance.now();
-      state = await signal(
-        "update",
-        session.id,
-        state.viewing && state.profile !== "parked"
-          ? jpeg(session, state.profile === "preview")
-          : undefined,
-      );
+      const v = session.video;
+      const live =
+        state.rtc?.live &&
+        v?.pc.connectionState === "connected" &&
+        !v.track.muted;
+      // Keep a fresh still for immediate fallback and geometry changes.
+      const snapshot = !live || at - (session.lastImage ?? 0) > 1000;
+      if (snapshot) session.lastImage = at;
+      session.sent = at;
+      const frame =
+        snapshot && state.viewing && state.profile !== "parked"
+          ? jpeg(session, state.profile === "preview", state.fast)
+          : undefined;
+      // Limit fast fallback to ~6 Mbit/s including base64 and one request in flight.
+      if (frame)
+        session.interval = Math.max(34, Math.min(650, frame.length / 750));
+      state = await signal("update", session.id, frame, undefined, {
+        capable: typeof RTCPeerConnection === "function",
+        rtc: v && {
+          id: v.id,
+          answer: state.rtc?.answered ? undefined : v.answer,
+        },
+      });
       if (
         state.event &&
         active === session &&

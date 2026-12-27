@@ -1,10 +1,14 @@
+import { QRCodeSVG } from "qrcode.react";
 import { useState, useEffect } from "react";
 import { Smartphone, PanelsTopLeft } from "lucide-react";
 import type { Snapshot } from "../../packages/contracts/index.ts";
 import { ScreenWall, useWall } from "./wall.tsx";
 type Info = {
   addresses: string[];
+  tailnet: boolean;
   viewer?: {
+    tailnet: boolean;
+    qr?: string;
     origin: string;
     expires: number;
     code: string;
@@ -40,7 +44,11 @@ export function MobileAccess() {
     try {
       set(await request("/gui/mobile", data));
     } catch {
-      warn("无法开启或更新入口，请检查网络、端口 4182 和确认码。");
+      warn(
+        data && "action" in data && data.action === "tailnet"
+          ? "请检查 Tailscale 登录状态、MagicDNS、HTTPS 证书权限和端口 4182。"
+          : "无法开启或更新入口，请检查网络、端口 4182 和确认码。",
+      );
     } finally {
       if (data) wait(false);
     }
@@ -71,16 +79,39 @@ export function MobileAccess() {
             </p>
           ) : (
             <>
-              <p>
-                只在可信网络使用。请先在访问设备核验受信 HTTPS
-                证书，无法确认时请停止连接。证书 SHA-256
-              </p>
-              <code>{v.fingerprint}</code>
+              {v.tailnet ? (
+                <p>
+                  两端连接同一 Tailscale
+                  网络，浏览器自动核验证书。遇到证书警告请停止连接。
+                </p>
+              ) : (
+                <>
+                  <p>
+                    只在可信网络使用。请先在访问设备核验受信 HTTPS
+                    证书，无法确认时请停止连接。证书 SHA-256
+                  </p>
+                  <code>{v.fingerprint}</code>
+                </>
+              )}
               {v.locked ? (
                 <p>尝试次数过多，请关闭并重新开启入口。</p>
               ) : v.code ? (
                 <p>
-                  在访问设备输入一次性访问码 <b>{v.code}</b>
+                  {v.qr && (
+                    <>
+                      <QRCodeSVG
+                        className="mobileQR"
+                        title="扫码申请同屏访问"
+                        value={v.qr}
+                        size={240}
+                        level="M"
+                        marginSize={4}
+                      />
+                      用系统相机扫码，核对地址后在浏览器打开。二维码仅限本人使用，请勿转发。
+                      <br />
+                    </>
+                  )}
+                  或手动输入一次性访问码 <b>{v.code}</b>
                 </p>
               ) : (
                 <>
@@ -108,8 +139,23 @@ export function MobileAccess() {
         <>
           <p>
             开启独立 HTTPS
-            入口，仅供一个浏览器访问同屏。需要访问设备信任局域网证书。原机仍需分别同意屏幕共享和控制。
+            入口，仅供一个浏览器扫码访问。原机仍需分别同意屏幕共享和控制。
           </p>
+          {info?.tailnet && (
+            <>
+              <p>
+                同一 Tailscale 网络可自动申请受信证书，需开启 MagicDNS 和
+                HTTPS。签发会将本机域名写入公开证书透明度日志。
+              </p>
+              <button
+                disabled={busy}
+                onClick={() => update({ action: "tailnet" })}
+              >
+                使用 Tailscale 自动证书
+              </button>
+            </>
+          )}
+          <p>普通局域网需要访问设备预先信任本机证书。</p>
           {info?.addresses.map((host) => (
             <button
               key={host}
@@ -155,7 +201,20 @@ export function MobileWall() {
       }
       if (alive) timer = window.setTimeout(refresh, 1800);
     }
-    void refresh();
+    const token = new URLSearchParams(location.hash.slice(1)).get("join");
+    if (location.hash) history.replaceState(null, "", "/");
+    if (token) {
+      void request("/mobile/join", { token })
+        .then((info) => {
+          if (alive) set(info);
+        })
+        .catch(() => {
+          if (alive) warn("二维码无效、已使用或过期，请重新生成。");
+        })
+        .finally(() => {
+          if (alive) timer = window.setTimeout(refresh, 1200);
+        });
+    } else void refresh();
     return () => {
       alive = false;
       clearTimeout(timer);

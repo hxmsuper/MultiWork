@@ -20,7 +20,7 @@ export function createApp(config?: Live) {
       .header("Cache-Control", "no-store")
       .header(
         "Content-Security-Policy",
-        "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'",
+        "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'",
       );
     if (config) return;
     if (!/^127\.0\.0\.1(:\d+)?$|^localhost(:\d+)?$/.test(req.host))

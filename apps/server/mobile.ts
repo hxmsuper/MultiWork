@@ -1,3 +1,4 @@
+import { installed, tailnet } from "./tailnet.ts";
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import Fastify, { type FastifyInstance } from "fastify";
@@ -18,16 +19,18 @@ export async function openWall(
   host: string,
   folder: string,
   port = 4182,
+  trusted?: Awaited<ReturnType<typeof tailnet>>,
 ) {
-  const { cert, key, fingerprint } = certificate(host, folder);
+  const { cert, key, fingerprint } = trusted ?? certificate(host, folder);
   const app = Fastify({
     https: { cert, key },
-    bodyLimit: 4096,
+    bodyLimit: 49152,
     requestTimeout: 8000,
   });
   const owner = randomUUID(),
     cookie = "__Host-mww=" + randomBytes(32).toString("hex");
   let origin = "",
+    token = randomBytes(32).toString("base64url"),
     code = digits(8),
     challenge = "",
     attempts = 0,
@@ -52,7 +55,7 @@ export async function openWall(
       .header("Referrer-Policy", "no-referrer")
       .header(
         "Content-Security-Policy",
-        "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'",
+        "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'",
       );
     if (closed || Date.now() >= expires) return res.code(410).send();
     if (
@@ -85,20 +88,24 @@ export async function openWall(
     app.get(path, async (_, res) =>
       res.type(type + "; charset=utf-8").send(await readFile("dist" + path)),
     );
-  app.post<{ Body: { code: string } }>("/mobile/join", async (req, res) => {
-    if (!code || ++attempts > 5) return res.code(429).send();
-    if (req.body?.code !== code) return res.code(403).send();
-    code = "";
-    challenge = digits(6);
-    expires = Date.now() + 90000;
-    schedule();
-    return res
-      .header(
-        "Set-Cookie",
-        cookie + "; Path=/; Secure; HttpOnly; SameSite=Strict",
-      )
-      .send({ challenge });
-  });
+  app.post<{ Body: { code?: string; token?: string } }>(
+    "/mobile/join",
+    async (req, res) => {
+      if (!code || ++attempts > 5) return res.code(429).send();
+      if (req.body?.code !== code && req.body?.token !== token)
+        return res.code(403).send();
+      code = token = "";
+      challenge = digits(6);
+      expires = Date.now() + 90000;
+      schedule();
+      return res
+        .header(
+          "Set-Cookie",
+          cookie + "; Path=/; Secure; HttpOnly; SameSite=Strict",
+        )
+        .send({ challenge });
+    },
+  );
   app.get("/mobile/status", async () =>
     approved
       ? {
@@ -128,6 +135,7 @@ export async function openWall(
   });
   shares.register(app, owner);
   origin = await app.listen({ host, port });
+  if (trusted) origin = "https://" + trusted.dns + ":" + new URL(origin).port;
   schedule();
   return {
     close,
@@ -136,9 +144,11 @@ export async function openWall(
         ? undefined
         : {
             origin,
+            tailnet: !!trusted,
             fingerprint,
             expires,
             approved,
+            qr: token && attempts <= 5 ? origin + "/#join=" + token : undefined,
             code,
             challenge,
             locked: attempts > 5 && !challenge && !approved,
@@ -162,7 +172,11 @@ export function mobileAccess(
 ) {
   let viewer: Awaited<ReturnType<typeof openWall>> | undefined,
     busy = false;
-  const info = () => ({ addresses: addresses(), viewer: viewer?.info() });
+  const info = () => ({
+    tailnet: installed,
+    addresses: addresses(),
+    viewer: viewer?.info(),
+  });
   app.get("/gui/mobile", async () => info());
   app.post<{ Body: { host?: string; challenge?: string; action: string } }>(
     "/gui/mobile",
@@ -176,6 +190,9 @@ export function mobileAccess(
           viewer = undefined;
         } else if (action === "allow" && challenge) {
           if (!viewer?.approve(challenge)) return res.code(409).send();
+        } else if (action === "tailnet" && installed && !viewer?.info()) {
+          const tls = await tailnet();
+          viewer = await openWall(shares, peers, tls.host, folder, 4182, tls);
         } else if (
           action === "start" &&
           host &&

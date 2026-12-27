@@ -135,7 +135,7 @@ jobs:
           retention-days: 7
 
   stage:
-    if: github.repository == 'hxmsuper/MultiWork' && github.event_name == 'push' && github.ref == 'refs/tags/v0.11.0-alpha.1'
+    if: github.repository == 'hxmsuper/MultiWork' && github.event_name == 'push' && github.ref == 'refs/tags/v0.12.0-alpha.1'
     needs: [demo, windows, macos]
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -168,5 +168,5 @@ jobs:
           test "$(head -c 4 "$mac")" = "xar!"
           sha256sum "$mac" "$win" | tee SHA256SUMS
           sha256sum SHA256SUMS
-          gh api -H "Accept: application/vnd.github.raw+json" "repos/$GH_REPO/contents/docs/RELEASE-0.11.md?ref=$GITHUB_SHA" > release.md
-          gh release create "$GITHUB_REF_NAME" --verify-tag --target "$GITHUB_SHA" --draft --prerelease --title 'MultiWork 0.11.0 Alpha 1 · 多设备实时同屏与集中远控' --notes-file release.md "$mac" "$win" SHA256SUMS
+          gh api -H "Accept: application/vnd.github.raw+json" "repos/$GH_REPO/contents/docs/RELEASE-0.12.md?ref=$GITHUB_SHA" > release.md
+          gh release create "$GITHUB_REF_NAME" --verify-tag --target "$GITHUB_SHA" --draft --prerelease --title 'MultiWork 0.12.0 Alpha 1 · WebRTC 流畅远控与扫码同屏' --notes-file release.md "$mac" "$win" SHA256SUMS

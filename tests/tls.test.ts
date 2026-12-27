@@ -92,3 +92,63 @@ test("本机真实 HTTPS 握手、登录、读快照和来源校验", async () =
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+import { tailnet } from "../apps/server/tailnet.ts";
+test("Tailscale 仅为本机私网域名取证，拒绝地址和证书错配", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "mw-tail-"));
+  try {
+    const name = "laptop.work-test.ts.net";
+    const key = join(dir, "test.key"),
+      cert = join(dir, "test.pem");
+    execFileSync(
+      "openssl",
+      [
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-days",
+        "1",
+        "-subj",
+        "/CN=" + name,
+        "-addext",
+        "subjectAltName=DNS:" + name,
+        "-keyout",
+        key,
+        "-out",
+        cert,
+      ],
+      { stdio: "ignore" },
+    );
+    const pem = readFileSync(cert, "utf8") + readFileSync(key, "utf8");
+    const calls: string[][] = [];
+    const mock = (dns = name, ip = "100.65.0.1") =>
+      tailnet(async (args) => {
+        calls.push(args);
+        return args[0] === "status"
+          ? JSON.stringify({
+              BackendState: "Running",
+              Self: { DNSName: dns + ".", TailscaleIPs: [ip] },
+            })
+          : pem;
+      });
+    const result = await mock();
+    assert.equal(result.dns, name);
+    assert.equal(result.host, "100.65.0.1");
+    assert.deepEqual(calls[1], [
+      "cert",
+      "--cert-file",
+      "-",
+      "--key-file",
+      "-",
+      name,
+    ]);
+    await assert.rejects(mock("invalid.example"));
+    await assert.rejects(mock(name, "100.128.0.1"));
+    assert.equal(calls.length, 4);
+    await assert.rejects(mock("other.work-test.ts.net"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

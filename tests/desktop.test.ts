@@ -497,3 +497,89 @@ test("预览与隐藏画面禁止输入，切换操作对象丢弃排队输入�
     await app.close();
   }
 });
+
+test("仅焦点设备交换单路视频，跨窗口、跨屏、撤权及重复输入均隔离", async () => {
+  const { app, admin, create, source } = await fixture();
+  try {
+    const p = await create(),
+      id = randomUUID(),
+      grant = randomUUID(),
+      viewer = randomUUID(),
+      path = "desktop/" + p.id;
+    const update = {
+      action: "update",
+      id,
+      capable: true,
+      count: 2,
+      grant,
+      frame: "/9j/AA==",
+    };
+    const read = { action: "read", viewer, revision: 0 };
+    const sdp = "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=";
+    const rtc = {
+      id: randomUUID(),
+      fps: 60,
+      offer: sdp + "recvonly\r\n",
+      live: false,
+    };
+    await source(p.token, { action: "start", id });
+    await admin(path, read);
+    await source(p.token, update);
+    for (const invalid of [
+      { ...rtc, fps: 100 },
+      { ...rtc, offer: rtc.offer + "m=audio 9 RTP/AVP 0" },
+      { ...rtc, offer: "x".repeat(24001) },
+    ])
+      assert.equal(
+        (await admin(path, { ...read, rtc: invalid })).statusCode,
+        400,
+      );
+    assert.equal((await admin(path, { ...read, rtc })).json().rtc.id, rtc.id);
+    assert.equal(
+      (await admin(path, { ...read, rtc, viewer: randomUUID() })).statusCode,
+      409,
+    );
+    assert.equal((await source(p.token, update)).json().rtc.offer, rtc.offer);
+    const answer = sdp + "sendonly\r\n";
+    await source(p.token, { ...update, rtc: { id: randomUUID(), answer } });
+    assert.equal(
+      (await admin(path, { ...read, rtc })).json().rtc.answer,
+      undefined,
+    );
+    await source(p.token, { ...update, rtc: { id: rtc.id, answer } });
+    const result = (await admin(path, { ...read, rtc })).json();
+    assert.equal(result.rtc.answer, answer);
+    const waiting = () =>
+      source(p.token, { action: "wait", id, grant }).then((r) => r.json());
+    const first = waiting();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(
+      (
+        await admin(path, {
+          action: "input",
+          viewer,
+          revision: result.revision,
+          event: { kind: "enter" },
+        })
+      ).statusCode,
+      200,
+    );
+    assert.equal((await first).event.kind, "enter");
+    assert.equal((await source(p.token, update)).json().event, undefined);
+    const second = waiting();
+    await admin(path, { ...read, profile: "preview", rtc });
+    assert.equal((await second).waiting, false);
+    assert.equal((await source(p.token, update)).json().rtc, undefined);
+    await admin(path, { ...read, rtc });
+    await admin(path, { ...read, action: "switch", screen: 1 });
+    assert.equal(
+      (await source(p.token, { ...update, screen: 1 })).json().rtc,
+      undefined,
+    );
+    assert.equal((await admin(path, { ...read, rtc })).json().rtc, undefined);
+    await admin(path, { ...read, action: "stop" });
+    assert.equal((await source(p.token, update)).statusCode, 410);
+  } finally {
+    await app.close();
+  }
+});

@@ -66,7 +66,32 @@ const input = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("enter") }).strict(),
   z.object({ kind: z.literal("backspace") }).strict(),
 ]);
+// Only one video transceiver. Descriptions live in the current share, never in snapshots.
+function description(direction: "recvonly" | "sendonly") {
+  return z
+    .string()
+    .max(24000)
+    .startsWith("v=0")
+    .refine(
+      (sdp) =>
+        (sdp.match(/^m=/gm) ?? []).length === 1 &&
+        /^m=video \d+ UDP\/TLS\/RTP\/SAVPF /m.test(sdp) &&
+        sdp.split(/\r?\n/).includes("a=" + direction),
+    );
+}
+const offer = z
+  .object({
+    id: z.string().uuid(),
+    fps: z.union([z.literal(30), z.literal(60)]),
+    offer: description("recvonly").optional(),
+    live: z.boolean(),
+  })
+  .strict();
 type Share = {
+  fast?: boolean;
+  capable?: boolean;
+  rtc?: z.infer<typeof offer> & { answer?: string };
+  wake?: () => void;
   id: string;
   sourceAt: number;
   viewerAt?: number;
@@ -84,8 +109,16 @@ type Share = {
   pending?: { at: number; event: z.infer<typeof input> };
 };
 const request = z.object({
-  action: z.enum(["start", "update", "stop"]),
+  action: z.enum(["start", "update", "stop", "wait"]),
   id: z.string().uuid(),
+  capable: z.boolean().optional(),
+  rtc: z
+    .object({
+      id: z.string().uuid(),
+      answer: description("sendonly").optional(),
+    })
+    .strict()
+    .optional(),
   grant: z.string().uuid().optional(),
   screen: slot.default(0),
   count: z.number().int().min(1).max(8).default(1),
@@ -103,6 +136,7 @@ export function desktop(
 ) {
   const shares = new Map<string, Share>();
   function close(peer: string) {
+    shares.get(peer)?.wake?.();
     if (shares.delete(peer)) notify();
   }
   function current(peer: string) {
@@ -150,7 +184,39 @@ export function desktop(
       return { ok: true };
     }
     if (m.screen >= m.count) return res.code(400).send();
+    if (m.action === "wait") {
+      if (
+        !s.grant ||
+        m.grant !== s.grant ||
+        s.screen !== m.screen ||
+        s.profile !== "focus" ||
+        s.target !== undefined ||
+        s.wake
+      )
+        return { waiting: false };
+      if (!s.pending)
+        await new Promise<void>((resolve) => {
+          const t = setTimeout(done, 850);
+          function done() {
+            clearTimeout(t);
+            s!.wake = undefined;
+            resolve();
+          }
+          s.wake = done;
+        });
+      if (current(peer) !== s || s.grant !== m.grant || s.screen !== m.screen)
+        return { waiting: false };
+      const pending = s.pending;
+      s.pending = undefined;
+      return {
+        waiting: true,
+        event:
+          pending && Date.now() - pending.at < 500 ? pending.event : undefined,
+      };
+    }
     s.sourceAt = Date.now();
+    s.capable = !!m.capable;
+    if (!s.capable) s.rtc = undefined;
     s.count = m.count;
     if (s.target !== undefined && m.screen !== s.target)
       return { viewing: true, target: s.target };
@@ -163,17 +229,28 @@ export function desktop(
       s.target = undefined;
       s.pending = undefined;
     }
-    if (s.viewer && m.frame && s.profile !== "parked") {
+    const rtc = s.rtc;
+    const matching = rtc && m.rtc?.id === rtc.id;
+    if (rtc && matching && m.rtc?.answer && !rtc.answer)
+      rtc.answer = m.rtc.answer;
+    const streaming = !!(matching && rtc?.answer && rtc.live);
+    if (s.viewer && (m.frame || streaming) && s.profile !== "parked") {
       s.frameAt = Date.now();
-      s.frame = m.frame;
-      s.revision++;
+      if (m.frame) {
+        s.frame = m.frame;
+        s.revision++;
+      }
     }
-    if (s.grant !== m.grant) {
+    const grant =
+      s.viewer && (m.frame || streaming) && s.profile === "focus"
+        ? m.grant
+        : undefined;
+    if (s.grant !== grant) {
+      s.wake?.();
       s.pending = undefined;
       s.first = s.revision;
     }
-    s.grant =
-      s.viewer && m.frame && s.profile === "focus" ? m.grant : undefined;
+    s.grant = grant;
     const event =
       s.grant && s.pending && Date.now() - s.pending.at < 1400
         ? s.pending.event
@@ -181,6 +258,15 @@ export function desktop(
     s.pending = undefined;
     return {
       viewing: !!s.viewer,
+      ...(s.fast ? { fast: true } : {}),
+      ...(s.grant && s.capable ? { wait: true } : {}),
+      rtc: rtc && {
+        id: rtc.id,
+        fps: rtc.fps,
+        offer: matching ? undefined : rtc.offer,
+        live: streaming,
+        answered: !!rtc.answer,
+      },
       event,
       ...(s.profile !== "focus" && s.profile ? { profile: s.profile } : {}),
     };
@@ -188,6 +274,8 @@ export function desktop(
   const viewer = z.object({
     action: z.enum(["read", "stop", "input", "switch"]),
     profile: z.enum(["focus", "preview", "parked"]).default("focus"),
+    fast: z.boolean().optional(),
+    rtc: offer.optional(),
     event: input.optional(),
     screen: slot.default(0),
     viewer: z.string().uuid(),
@@ -214,6 +302,8 @@ export function desktop(
           )
             return res.code(409).send();
           if (m.screen !== s.screen) {
+            s.wake?.();
+            s.rtc = undefined;
             s.target = m.screen;
             s.pending = undefined;
             s.grant = undefined;
@@ -246,6 +336,7 @@ export function desktop(
           if (m.event.kind === "thread" && !selected(peer, m.event.id))
             return res.code(403).send();
           s.pending = { at: Date.now(), event: m.event };
+          s.wake?.();
           return { queued: true };
         }
         if (m.action === "stop") {
@@ -256,13 +347,36 @@ export function desktop(
         if (s.profile !== m.profile) {
           s.pending = undefined;
           s.grant = undefined;
+          s.wake?.();
+          s.rtc = undefined;
           s.profile = m.profile;
           if (m.profile === "parked") s.frame = undefined;
         }
+        if (
+          !m.rtc ||
+          !s.capable ||
+          s.target !== undefined ||
+          m.screen !== s.screen ||
+          s.profile !== "focus"
+        )
+          s.rtc = undefined;
+        else if (m.rtc.id === s.rtc?.id) s.rtc.live = m.rtc.live;
+        else if (m.rtc.offer && s.frame) s.rtc = { ...m.rtc, live: false };
+        s.fast =
+          !!m.fast && s.profile === "focus" && !s.rtc && s.target === undefined;
         s.owner = owner;
         s.viewer = m.viewer;
         s.viewerAt = Date.now();
         return {
+          ...(s.capable && s.target === undefined
+            ? {
+                capable: true,
+                rtc: s.rtc && {
+                  id: s.rtc.id,
+                  answer: m.rtc?.live ? undefined : s.rtc.answer,
+                },
+              }
+            : {}),
           screen: s.screen,
           count: s.count,
           control: !!s.grant && Date.now() - (s.frameAt ?? 0) < 1800,

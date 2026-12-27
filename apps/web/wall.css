@@ -394,3 +394,44 @@ body:has(.maximized) {
     margin-bottom: 8px;
   }
 }
+.videoSurface {
+  position: relative;
+}
+.videoSurface video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #101827;
+  border-radius: 6px;
+  pointer-events: none;
+}
+.streamOptions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+  color: #cfddf5;
+  font-size: 13px;
+}
+.streamOptions select {
+  width: auto;
+  min-height: 36px;
+}
+.streamOptions label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.streamOptions input {
+  width: auto;
+}
+.mobileQR {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 12px auto;
+  border-radius: 10px;
+}

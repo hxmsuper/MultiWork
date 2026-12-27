@@ -1,3 +1,8 @@
+import { createRequire } from "node:module";
+const jsQR: typeof import("jsqr").default = createRequire(import.meta.url)(
+  "jsqr",
+);
+import { openWall } from "../apps/server/mobile.ts";
 import { chromium, type Page } from "playwright-core";
 import { gateway } from "../apps/server/lan.ts";
 import { createApp } from "../apps/server/app.ts";
@@ -14,6 +19,12 @@ const dir = mkdtempSync(join(tmpdir(), "mw-wizard-"));
 const exe = resolve(process.env.MW_GUI_EXE || companionPath);
 const windows = process.platform === "win32";
 const browser = await chromium.launch({
+  args: [
+    "--use-fake-device-for-media-stream",
+    "--disable-background-timer-throttling",
+    "--disable-backgrounding-occluded-windows",
+    "--disable-renderer-backgrounding",
+  ],
   channel: windows ? "msedge" : "chrome",
 });
 const manager = await browser.newPage();
@@ -22,6 +33,8 @@ const helper = await browser.newPage({
   hasTouch: true,
 });
 const pages = [manager, helper];
+// Isolated fake media only. Permit ICE to enumerate the LAN interface on multi-NIC runners.
+for (const page of pages) await page.context().grantPermissions(["camera"]);
 const home = join(dir, "codex");
 mkdirSync(join(home, "sessions"), { recursive: true });
 function record(project: string) {
@@ -153,6 +166,68 @@ try {
   console.log(
     "PASS GUI pairing, one-use code, reorder-safe consent, queue fallback and hidden sessions",
   );
+  // Feed the installed dashboard a loopback-only invitation, then decode the actual SVG.
+  const guest = await openWall(
+    { register() {}, release() {} },
+    () => [],
+    "127.0.0.1",
+    dir,
+    0,
+  );
+  try {
+    const info = guest.info()!;
+    await manager.route("**/gui/mobile", (route) =>
+      route.fulfill({ json: { addresses: [], viewer: guest.info() } }),
+    );
+    const pixels = await manager.locator(".mobileQR").evaluate(async (el) => {
+      const img = new Image();
+      img.src =
+        "data:image/svg+xml;charset=utf-8," +
+        encodeURIComponent(new XMLSerializer().serializeToString(el));
+      await img.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 360;
+      const ctx = canvas.getContext("2d")!;
+      ctx.drawImage(img, 0, 0, 360, 360);
+      return Array.from(ctx.getImageData(0, 0, 360, 360).data);
+    });
+    const decoded = jsQR(new Uint8ClampedArray(pixels), 360, 360)?.data;
+    assert.equal(decoded, info.qr);
+    assert.ok(decoded?.startsWith(info.origin + "/#join="));
+    const tablet = await browser.newPage({
+      isMobile: true,
+      hasTouch: true,
+      viewport: { width: 820, height: 1180 },
+      ignoreHTTPSErrors: true,
+    });
+    const paths: string[] = [];
+    tablet.on("request", (r) => paths.push(r.url()));
+    await tablet.goto(decoded!);
+    await tablet.getByText(/确认码 \d{6}/).waitFor({ timeout: 10000 });
+    assert.equal(tablet.url(), info.origin + "/");
+    assert.ok(!paths.some((u) => u.includes("join=")));
+    assert.ok(!guest.info()!.qr && !guest.info()!.code);
+    assert.ok(!guest.info()!.approved);
+    for (const data of [{ token: decoded!.split("=")[1] }, { code: info.code }])
+      assert.equal(
+        (
+          await tablet.request.post(info.origin + "/mobile/join", {
+            headers: { origin: info.origin },
+            data,
+          })
+        ).status(),
+        429,
+      );
+    assert.ok(guest.approve(guest.info()!.challenge));
+    await tablet.getByText(/暂无共享画面/).waitFor();
+    await tablet.close();
+    console.log(
+      "PASS decoded installed QR, tablet, fragment erased, pending consent, replay and manual code invalidated",
+    );
+  } finally {
+    await guest.close();
+    await manager.unroute("**/gui/mobile");
+  }
   const popup = helper.waitForEvent("popup");
   await helper.getByText("打开屏幕授权").click();
   const share = await popup;
@@ -171,8 +246,16 @@ try {
           ctx.fillRect(0, 0, 1280, 720);
           ctx.fillStyle = "white";
           ctx.fillText(String(Date.now()), 4, 25);
-        }, 100);
-        const stream = canvas.captureStream(10);
+          const time=Date.now();
+          for(let k=0;k<16;k++){
+            ctx.fillStyle=(time>>k)&1?"white":"black";
+            ctx.fillRect(40*k,0,40,40);
+          }
+          ctx.fillStyle="white";
+          ctx.fillRect(time%1200,80,70,400);
+        }, 16);
+        const stream = canvas.captureStream(60);
+        stream.getVideoTracks()[0].getSettings=()=>({displaySurface:"monitor"});
         return stream;
       },
     });
@@ -190,6 +273,94 @@ try {
   await width(512);
   await manager.locator(".tile img").click();
   await width(1280);
+  const quality = manager.getByLabel("视频目标帧率");
+  for (const target of [30, 60]) {
+    if (target === 60) await quality.selectOption("60");
+    await manager
+      .locator(".streamOptions span")
+      .filter({ hasText: /WebRTC/ })
+      .waitFor();
+    const stats = await manager
+      .locator(".screen video")
+      .evaluate(async (el) => {
+        const v = el as HTMLVideoElement;
+        const canvas = document.createElement("canvas");
+        canvas.width = 640;
+        canvas.height = 40;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+        const q = v.getVideoPlaybackQuality();
+        const start = performance.now(),
+          first = q.totalVideoFrames - q.droppedVideoFrames;
+        const ages: number[] = [];
+        for (let i = 0; i < 60; i++) {
+          await new Promise((r) => setTimeout(r, 50));
+          ctx.drawImage(v, 0, 0, 1280, 720);
+          const pixels = ctx.getImageData(0, 20, 640, 1).data;
+          let stamp = 0;
+          for (let k = 0; k < 16; k++)
+            if (pixels[4 * (40 * k + 20)] > 127) stamp |= 1 << k;
+          ages.push((Date.now() - stamp) & 65535);
+        }
+        ages.sort((a, b) => a - b);
+        const last = v.getVideoPlaybackQuality();
+        return {
+          fps:
+            Math.round(
+              ((last.totalVideoFrames - last.droppedVideoFrames - first) *
+                10000) /
+                (performance.now() - start),
+            ) / 10,
+          medianMs: ages[30],
+          p95Ms: ages[56],
+        };
+      });
+    console.log("WebRTC target", target, stats);
+    assert.ok(stats.fps > 5 && stats.medianMs < 1500);
+  }
+  await share.locator("#sources select").selectOption("0");
+  share.once("dialog", (d) => d.accept());
+  await share.locator("#grant").click();
+  await manager.getByLabel(/即时点击/).check();
+  const image = manager.locator(".tile img.interactive");
+  await image.scrollIntoViewIfNeeded();
+  const timings: number[] = [];
+  for (let i = 0; i < 7; i++) {
+    const received = share.waitForResponse(
+      (r) =>
+        r.url().endsWith("/signal") &&
+        r.request().postDataJSON()?.action === "input",
+      { timeout: 3500 },
+    );
+    const start = Date.now();
+    await image.click();
+    assert.ok((await received).ok());
+    timings.push(Date.now() - start);
+  }
+  console.log(
+    "PASS immediate click through local test input sink, median ms",
+    timings.sort((a, b) => a - b)[3],
+  );
+  await share.locator("#deny").click();
+  await image.waitFor({ state: "detached" });
+  await quality.selectOption("0");
+  await manager.locator(".screen video").waitFor({ state: "hidden" });
+  await manager.evaluate(() =>
+    Object.defineProperty(window, "RTCPeerConnection", { value: undefined }),
+  );
+  await quality.selectOption("30");
+  await manager.getByText("已回退 JPEG").waitFor();
+  const received = new Set<string>();
+  const watch = (r: import("playwright-core").Request) => {
+    if (!r.url().endsWith("/signal")) return;
+    const data = r.postDataJSON();
+    if (data.frame) received.add(data.frame);
+  };
+  share.on("request", watch);
+  await manager.waitForTimeout(1500);
+  share.off("request", watch);
+  console.log("Fallback snapshots in 1.5s", received.size);
+  assert.ok(received.size > 6);
+  console.log("PASS live playback, revoke, manual JPEG, automatic fallback");
   await button(manager, "全部同屏").click();
   await width(512);
   await share.locator("#stop").click();

@@ -1,3 +1,4 @@
+import { receiveVideo } from "./stream.ts";
 import { useEffect, useRef, useState, useLayoutEffect } from "react";
 export function Desktop({
   peer,
@@ -16,6 +17,12 @@ export function Desktop({
   threads?: string[];
   review?: string;
 }) {
+  const video = useRef<HTMLVideoElement>(null);
+  const [speed, choose] = useState<0 | 30 | 60>(30);
+  const [instant, toggle] = useState(false);
+  const [link, report] = useState("");
+  const desired = useRef(speed);
+  const reset = useRef(() => {});
   const panel = useRef<HTMLElement>(null);
   useEffect(() => {
     if (review) panel.current?.scrollIntoView({ block: "start" });
@@ -45,6 +52,8 @@ export function Desktop({
   };
   useLayoutEffect(() => {
     mode.current = profile;
+    reset.current();
+    toggle(false);
     wake.current();
     ready.current = false;
     enable(false);
@@ -66,6 +75,7 @@ export function Desktop({
     const now = performance.now();
     clearTimeout(pending.current);
     if (
+      !(instant && sendTap) &&
       prev &&
       now - prev.at < 340 &&
       Math.hypot(at.x - prev.x, at.y - prev.y) < 0.06
@@ -89,6 +99,11 @@ export function Desktop({
         toY: target.y,
       });
     } else {
+      if (instant) {
+        cancel();
+        void send.current({ kind: "tap", x: at.x, y: at.y });
+        return;
+      }
       pending.current = window.setTimeout(() => {
         if (ready.current && mode.current === "focus")
           void send.current({ kind: "tap", x: at.x, y: at.y });
@@ -117,6 +132,19 @@ export function Desktop({
   const exit = useRef(() => {});
   useEffect(() => {
     const viewer = crypto.randomUUID();
+    let stream: ReturnType<typeof receiveVideo> | undefined,
+      fallback = false;
+    reset.current = () => {
+      stream?.close();
+      stream = undefined;
+      fallback = false;
+      report("");
+    };
+    function failed() {
+      fallback = true;
+      stream = undefined;
+      report("已回退 JPEG");
+    }
     let closed = false,
       revision = 0,
       slot = 0,
@@ -129,6 +157,11 @@ export function Desktop({
           action,
           profile: mode.current,
           viewer,
+          fast: action === "read" && mode.current === "focus" && fallback,
+          rtc:
+            action === "read" && mode.current === "focus"
+              ? stream?.request()
+              : undefined,
           revision,
           event,
           screen: target,
@@ -140,6 +173,7 @@ export function Desktop({
       return r.json();
     }
     change.current = (n) => {
+      reset.current();
       cancel();
       ready.current = false;
       enable(false);
@@ -162,6 +196,7 @@ export function Desktop({
     function close() {
       if (closed) return;
       closed = true;
+      reset.current();
       ready.current = false;
       cancel();
       clearTimeout(timer);
@@ -200,6 +235,8 @@ export function Desktop({
           start.current = null;
           clearTimeout(pending.current);
         }
+        if (result.screen !== slot || !result.capable || result.stale)
+          reset.current();
         slot = result.screen ?? 0;
         display(slot);
         ready.current = result.control && requested === "focus";
@@ -214,6 +251,7 @@ export function Desktop({
                 : "实时预览 · 只读",
         );
         if (!result.control) {
+          toggle(false);
           edit("");
           notice("");
         }
@@ -222,7 +260,30 @@ export function Desktop({
 
           revision = result.revision;
         }
-        timer = window.setTimeout(read, requested === "focus" ? 240 : 900);
+        if (requested === "focus") {
+          if (!desired.current || !result.capable || result.stale)
+            report("JPEG");
+          else if (!fallback && video.current && revision) {
+            if (!stream) {
+              report("连接视频中…");
+              try {
+                stream = receiveVideo(
+                  video.current,
+                  desired.current,
+                  report,
+                  failed,
+                );
+              } catch {
+                failed();
+              }
+            }
+            stream?.update(result.rtc);
+          }
+        }
+        timer = window.setTimeout(
+          read,
+          requested === "focus" ? (fallback ? 27 : 240) : 900,
+        );
       } catch (err) {
         close();
         if (err instanceof Error && err.message === "409")
@@ -281,44 +342,97 @@ export function Desktop({
         </div>
       )}
       {!frame && <div className="placeholder">等待共享画面…</div>}
+      {profile === "focus" && frame && (
+        <div className="streamOptions">
+          <select
+            aria-label="视频目标帧率"
+            value={speed}
+            onChange={(e) => {
+              const fps = Number(e.target.value) as 0 | 30 | 60;
+              reset.current();
+              desired.current = fps;
+              choose(fps);
+              wake.current();
+            }}
+          >
+            <option value={30}>流畅 · 30 帧</option>
+            <option value={60}>高帧 · 60 帧</option>
+            <option value={0}>兼容 · JPEG</option>
+          </select>
+          <span>{link}</span>
+          {link === "已回退 JPEG" && (
+            <button
+              onClick={() => {
+                reset.current();
+                wake.current();
+              }}
+            >
+              重试直连
+            </button>
+          )}
+          {control && (
+            <label>
+              <input
+                type="checkbox"
+                checked={instant}
+                onChange={(e) => {
+                  cancel();
+                  toggle(e.target.checked);
+                }}
+              />
+              即时点击（关闭双击放大）
+            </label>
+          )}
+        </div>
+      )}
       {frame && (
-        <img
-          alt="远程共享画面"
-          src={frame}
-          className={control ? "interactive" : "observe"}
-          draggable={false}
-          onPointerDown={(e) => {
-            if (!e.isPrimary || e.button !== 0) return;
-            e.currentTarget.setPointerCapture(e.pointerId);
-            start.current = {
-              ...point(e),
-              screen,
-              id: e.pointerId,
-              allowed: control && ready.current,
-            };
-          }}
-          onPointerCancel={cancel}
-          onPointerUp={(e) => {
-            const a = start.current;
-            if (!a || a.id !== e.pointerId || a.screen !== screen) return;
-            start.current = null;
-            tap(a, point(e), a.allowed && control && ready.current);
-          }}
-          onWheel={(e) => {
-            if (
-              !control ||
-              !e.deltaY ||
-              performance.now() - wheel.current < 350
-            )
-              return;
-            wheel.current = performance.now();
-            void send.current({
-              kind: "wheel",
-              ...point(e),
-              steps: e.deltaY > 0 ? -3 : 3,
-            });
-          }}
-        />
+        <div className="videoSurface">
+          <img
+            alt="远程共享画面"
+            src={frame}
+            className={control ? "interactive" : "observe"}
+            draggable={false}
+            onPointerDown={(e) => {
+              if (!e.isPrimary || e.button !== 0) return;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              start.current = {
+                ...point(e),
+                screen,
+                id: e.pointerId,
+                allowed: control && ready.current,
+              };
+            }}
+            onPointerCancel={cancel}
+            onPointerUp={(e) => {
+              const a = start.current;
+              if (!a || a.id !== e.pointerId || a.screen !== screen) return;
+              start.current = null;
+              tap(a, point(e), a.allowed && control && ready.current);
+            }}
+            onWheel={(e) => {
+              if (
+                !control ||
+                !e.deltaY ||
+                performance.now() - wheel.current < 350
+              )
+                return;
+              wheel.current = performance.now();
+              void send.current({
+                kind: "wheel",
+                ...point(e),
+                steps: e.deltaY > 0 ? -3 : 3,
+              });
+            }}
+          />
+          <video
+            hidden
+            ref={video}
+            muted
+            autoPlay
+            playsInline
+            aria-hidden="true"
+          />
+        </div>
       )}
       {control && frame && (
         <div className="actions">
